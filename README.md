@@ -11,7 +11,7 @@ Cada persona entra con **su propia cuenta** y cada hogar tiene **su despensa pri
 |---|---|
 | **Inicio** | Resumen: productos, lo que se está acabando, total estimado de la próxima compra, últimos movimientos. |
 | **Despensa** | Alacena por categorías con búsqueda y filtros, y **Carnicería** (divide la carne en porciones y descuenta al usar). |
-| **Compras** | **Mi lista**: anotas lo que hay que comprar y te dice si **ya hay o no en la despensa** (también detecta productos parecidos). Subes o bajas cantidades y el **total se recalcula al instante**. Marcar como comprado lo pasa a la despensa. <br>**Precios**: precios **en vivo** de Jumbo, Santa Isabel, Unimarc, Líder y aCuenta; se actualizan solos cada 2 minutos y marcan si subieron o bajaron. <br>**Dónde**: compara tu lista completa entre supermercados y te dice dónde conviene. |
+| **Compras** | **Mi lista**: anotas lo que hay que comprar y te dice si **ya hay o no en la despensa** (también detecta productos parecidos). Subes o bajas cantidades y el **total se recalcula al instante**. Marcar como comprado lo pasa a la despensa. <br>**Precios**: escribes algo general ("papel higiénico") y ves **opciones** de varias marcas y tamaños de Líder, Tottus, Jumbo, Santa Isabel, aCuenta y Unimarc, ordenadas por precio por kilo, litro, metro o unidad. Marca **ofertas** (-%, precio anterior), promociones y **packs convenientes**; se actualizan solas y marcan si subieron o bajaron. También puedes **anotar precios** de tiendas sin web (58 Market, Mass, feria) y los ve todo el hogar. <br>**Dónde**: compara tu lista completa entre supermercados y te dice dónde conviene. |
 | **Hogar** | **Mascotas** (comida restante, días que alcanza, descuento diario automático), **Deseos** y **Actividad** (quién hizo qué). |
 | **Hogares** | Crear varios hogares, invitar con código (WhatsApp / copiar), aceptar invitaciones, quitar accesos. |
 
@@ -65,4 +65,5 @@ Cómo funciona la privacidad:
 
 Los precios se consultan en las tiendas en línea de cada cadena (no en la sucursal) y se guardan 5 minutos en el servidor.
 Son "mejor esfuerzo": si una tienda cambia su web o bloquea la consulta, la app lo indica y ofrece un enlace directo para
-buscar en esa tienda. Líder es la que más suele bloquear este tipo de consultas.
+buscar en esa tienda. Líder se consulta con la misma consulta que usa su web (`server/lider-query.ts`); si Líder la cambia,
+el servidor intenta una copia actualizada. Unimarc hoy bloquea las consultas desde servidores.

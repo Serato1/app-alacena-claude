@@ -354,3 +354,21 @@ begin
     end loop;
   end if;
 end $$;
+
+-- ------------------------------------------------------------------ Añadidos posteriores (ya aplicados en el proyecto)
+-- pantry: expires_on date, expiry_notified_on date · reminders: notified_at timestamptz
+-- purchases (historial de compras, gastos del mes) y push_subscriptions (notificaciones): RLS por hogar / por usuario.
+-- price_quotes: list_price numeric (precio normal si hay oferta), promo text.
+
+-- Precios anotados a mano por el hogar (tiendas sin web: 58 Market, Mass, feria...).
+create table if not exists public.store_prices (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  store text not null check (char_length(store) between 1 and 40),
+  product text not null check (char_length(product) between 1 and 120),
+  price numeric not null check (price > 0),
+  noted_by text,
+  noted_at timestamptz not null default now()
+);
+alter table public.store_prices enable row level security;
+-- Política: solo integrantes del hogar (public.is_household_member(household_id)) leen y escriben.
