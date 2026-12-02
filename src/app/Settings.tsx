@@ -3,6 +3,7 @@ import { C } from "../lib/alacena";
 import { disablePush, enablePush, pushState, type PushState } from "../lib/push";
 import { loadTheme, saveTheme, type Theme } from "../lib/theme";
 import { play } from "../lib/sound";
+import { authHeaders } from "../lib/api";
 
 const PUSH_TEXT: Record<PushState, string> = {
   on: "Activadas en este teléfono",
@@ -52,6 +53,7 @@ export function NotifyButton({ compact }: { compact?: boolean }) {
   }
   const actionable = state === "on" || state === "off";
   return (
+    <>
     <button className="ala-menu-row" disabled={busy || !actionable} onClick={() => void toggle()}>
       <span className="ala-menu-icon">{state === "on" ? "🔔" : "🔕"}</span>
       <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
@@ -59,6 +61,38 @@ export function NotifyButton({ compact }: { compact?: boolean }) {
         <span style={{ display: "block", fontSize: 12.5, color: error ? C.red : C.textMuted }}>{error ?? (busy ? "Un momento…" : PUSH_TEXT[state])}</span>
       </span>
       {actionable && <span className={`ala-switch${state === "on" ? " is-on" : ""}`} aria-hidden="true" />}
+    </button>
+    {state === "on" && <TestPushRow />}
+    </>
+  );
+}
+
+function TestPushRow() {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function send() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/aviso-prueba", { method: "POST", headers: await authHeaders() });
+      const j = (await res.json()) as { sent?: number; devices?: number; errors?: string[]; error?: string };
+      if (!res.ok) setMsg(j.error === "limite" ? "Espera un minuto antes de probar de nuevo." : (j.error ?? "No se pudo enviar."));
+      else if (j.sent) setMsg(`Enviado a ${j.sent} ${j.sent === 1 ? "dispositivo" : "dispositivos"}. Debería llegarte en unos segundos.`);
+      else if (!j.devices) setMsg("Este teléfono no quedó registrado. Desactiva y vuelve a activar las notificaciones.");
+      else setMsg(`No se pudo entregar (${(j.errors ?? []).join(", ")}). Desactiva y vuelve a activar las notificaciones.`);
+    } catch {
+      setMsg("Sin conexión. Intenta de nuevo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button className="ala-menu-row" disabled={busy} onClick={() => void send()}>
+      <span className="ala-menu-icon">🧪</span>
+      <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+        <span style={{ display: "block", fontWeight: 700, fontSize: 15 }}>Enviar aviso de prueba</span>
+        <span style={{ display: "block", fontSize: 12.5, color: C.textMuted }}>{busy ? "Enviando…" : (msg ?? "Comprueba que los avisos lleguen a este teléfono")}</span>
+      </span>
     </button>
   );
 }

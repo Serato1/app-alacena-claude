@@ -46,3 +46,34 @@ export async function sendDueNotifications(): Promise<{ sent: number; failed: nu
   );
   return { sent, failed, removed };
 }
+
+/** Envía un aviso de prueba a los dispositivos registrados del usuario (según su token de sesión). */
+export async function sendTestNotification(userToken: string): Promise<{ sent: number; devices: number; errors: string[] }> {
+  const privateKey = process.env.VAPID_PRIVATE_KEY;
+  if (!privateKey) return { sent: 0, devices: 0, errors: ["falta VAPID_PRIVATE_KEY"] };
+  webpush.setVapidDetails("https://mi-alacena-app.netlify.app", VAPID_PUBLIC_KEY, privateKey);
+  // Lee solo las suscripciones del propio usuario (las reglas de la base lo garantizan).
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?select=endpoint,p256dh,auth`, {
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${userToken}` },
+  });
+  if (!res.ok) return { sent: 0, devices: 0, errors: [`lectura ${res.status}`] };
+  const subs = (await res.json()) as Array<{ endpoint: string; p256dh: string; auth: string }>;
+  let sent = 0;
+  const errors: string[] = [];
+  await Promise.all(
+    subs.map(async (s) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          JSON.stringify({ title: "🔔 Mi Alacena", body: "¡Los avisos funcionan! Así te llegarán los recordatorios y vencimientos.", tag: "prueba", url: "/" }),
+          { TTL: 600 },
+        );
+        sent++;
+      } catch (e) {
+        const status = (e as { statusCode?: number }).statusCode;
+        errors.push(status ? `envío ${status}` : "envío falló");
+      }
+    }),
+  );
+  return { sent, devices: subs.length, errors };
+}
