@@ -82,7 +82,8 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
   useEffect(() => {
     // Pregunta que viene de una sugerencia de Inicio: se envía al abrir.
     if (initialAsk) window.setTimeout(() => void handleRef.current(initialAsk), 50);
-    fetch("/api/asistente")
+    void authHeaders()
+      .then((h) => fetch("/api/asistente", { headers: h }))
       .then((r) => (r.ok ? r.json() : { ai: false, voice: false }))
       .then((j: AIStatus) => setStatus(j ?? { ai: false, voice: false }))
       .catch(() => setStatus({ ai: false, voice: false }));

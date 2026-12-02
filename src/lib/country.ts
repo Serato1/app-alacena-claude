@@ -27,7 +27,8 @@ export async function detectCountryOnline(): Promise<string> {
     /* sin almacenamiento */
   }
   try {
-    const r = await fetch("/api/pais", { cache: "no-store" });
+    const { authHeaders } = await import("./api");
+    const r = await fetch("/api/pais", { cache: "no-store", headers: await authHeaders() });
     const j = (await r.json()) as { country?: string | null };
     const code = (j.country ?? "").toUpperCase();
     if (COUNTRIES.some((c) => c.code === code)) {

@@ -4,7 +4,9 @@ import { guard } from "../server/auth.js";
 
 // GET  /api/asistente → { ai: boolean }  (¿hay IA configurada?)
 // POST /api/asistente { messages, context, now, audio? } → { reply, transcript?, actions }
-export async function GET(): Promise<Response> {
+export async function GET(req: Request): Promise<Response> {
+  const allowed = await guard(req, "asistente-estado", 30, 2000);
+  if (typeof allowed !== "string") return allowed;
   return json({ ai: providerAvailable(), voice: Boolean(process.env.GEMINI_API_KEY) });
 }
 
