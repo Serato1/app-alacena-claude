@@ -377,3 +377,7 @@ alter table public.store_prices enable row level security;
 -- tracked_products (producto seguido por el hogar, precio objetivo, pistas de Knasta) y price_points (historial).
 -- RLS household_access en ambas. Funciones get_tracked_for_sweep y save_tracked_price: solo el servidor (token),
 -- save_tracked_price devuelve los avisos push cuando el precio baja.
+
+-- Intereses del hogar para las ofertas (migración "household_interests", ya aplicada):
+-- household_interests (household_id, interests text[], keywords text[]) con RLS household_access.
+-- tracked_products admite source 'solotodo' y guarda solotodo_id; el barrido usa get_tracked_for_sweep_v2.

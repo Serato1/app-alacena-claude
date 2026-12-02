@@ -27,11 +27,11 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [editingProfile, setEditingProfile] = useState(false);
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
-  const newOffers = useNewOffersCount();
   const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
   const [assistant, setAssistant] = useState(false);
   const [homeMenu, setHomeMenu] = useState(false);
   const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
+  const newOffers = useNewOffersCount(data.interests);
   const [soundOn, setSoundOn] = useState(true);
 
   useEffect(() => setSoundOn(loadSoundPref()), []);

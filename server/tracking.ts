@@ -3,10 +3,11 @@
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config.js";
 import { searchStore, STORES, type StoreName } from "./stores.js";
 import { searchKnasta } from "./knasta.js";
+import { productHistory } from "./solotodo.js";
 import { normalize, relevance } from "../shared/text.js";
 import { sendRows, type PushRow } from "./push.js";
 
-type Tracked = { id: string; name: string; store: string; source: "super" | "knasta"; knasta_kid: string | null; query: string; url: string | null; last_price: number | null };
+type Tracked = { id: string; name: string; store: string; source: "super" | "knasta" | "solotodo"; knasta_kid: string | null; query: string; url: string | null; last_price: number | null; solotodo_id?: number | null };
 
 const headers = () => ({ apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`, "content-type": "application/json" });
 async function rpc<T>(fn: string, body: unknown): Promise<T> {
@@ -19,7 +20,12 @@ async function rpc<T>(fn: string, body: unknown): Promise<T> {
 const sameProduct = (a: string, b: string) => normalize(a) === normalize(b) || (relevance(a, b) >= 0.9 && relevance(b, a) >= 0.9);
 
 /** Precio actual del producto seguido, o null si ya no aparece. */
-export async function currentPrice(t: Pick<Tracked, "name" | "store" | "source" | "knasta_kid" | "query" | "url">): Promise<{ price: number; listPrice?: number } | null> {
+export async function currentPrice(t: Pick<Tracked, "name" | "store" | "source" | "knasta_kid" | "query" | "url" | "solotodo_id">): Promise<{ price: number; listPrice?: number } | null> {
+  if (t.source === "solotodo") {
+    if (!t.solotodo_id) return null;
+    const h = await productHistory(t.solotodo_id, 3);
+    return h.current ? { price: h.current.price, listPrice: h.current.normal > h.current.price ? h.current.normal : undefined } : null;
+  }
   if (t.source === "knasta") {
     for (const q of [t.name, t.query]) {
       const items = await searchKnasta(q);
@@ -41,7 +47,7 @@ export async function sweepTracked(budgetMs: number) {
   const token = process.env.PRICE_SWEEP_TOKEN;
   if (!token) return { checked: 0, missing: 0, errors: 0, pushes: 0 };
   const start = Date.now();
-  const queue = (await rpc<Tracked[]>("get_tracked_for_sweep", { p_token: token, p_limit: 60 })) ?? [];
+  const queue = (await rpc<Tracked[]>("get_tracked_for_sweep_v2", { p_token: token, p_limit: 60 })) ?? [];
   let checked = 0;
   let missing = 0;
   let errors = 0;

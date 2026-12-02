@@ -106,4 +106,15 @@ export type StoreProduct = {
   image?: string;
   url: string;
 };
-export const buscarProductos = (query: string) => post<{ products: StoreProduct[]; error?: string }>("/api/productos", { query });
+/** Producto de tecnología/electro en SoloTodo (precio más bajo entre muchas tiendas). */
+export type TechProduct = { id: number; name: string; brand?: string; image?: string; page: string; price: number; normal: number };
+export type TechHistory = {
+  productId: number;
+  daily: Array<{ day: string; price: number }>;
+  current: { price: number; normal: number; store: string; url: string } | null;
+  min30: number | null;
+  avg30: number | null;
+  storesCount: number;
+};
+export const buscarProductos = (query: string) => post<{ products: StoreProduct[]; tech?: TechProduct[]; error?: string }>("/api/productos", { query });
+export const historialSoloTodo = (solotodoId: number) => post<{ history?: TechHistory; error?: string }>("/api/productos", { solotodoId });

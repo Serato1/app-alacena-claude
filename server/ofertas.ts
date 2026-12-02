@@ -7,7 +7,7 @@ import { toKnastaProduct, type KnastaProduct } from "./knasta.js";
 
 export type Offer = {
   id: string;
-  source: "Descuentos Rata" | "Knasta";
+  source: "Descuentos Rata" | "Knasta" | "SoloTodo";
   title: string;
   /** Texto completo de la publicación (Descuentos Rata). */
   text?: string;
@@ -22,6 +22,10 @@ export type Offer = {
   postedAt: number;
   /** Solo Knasta: datos para seguir el precio del producto. */
   knasta?: KnastaProduct;
+  /** Solo SoloTodo: producto y su promedio de 30 días. */
+  solotodo?: { id: number; avg30: number; min30: number; atMin: boolean; page: string };
+  /** Intereses fijos de la fuente (SoloTodo ya viene por categoría). */
+  interests?: string[];
 };
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

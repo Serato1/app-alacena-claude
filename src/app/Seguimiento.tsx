@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { C, type AlacenaData, type TrackedProduct } from "../lib/alacena";
 import type { Actions, TrackInput } from "../lib/useAlacena";
-import { buscarPrecios, buscarProductos, type Quote, type StoreProduct } from "../lib/api";
+import { buscarPrecios, buscarProductos, historialSoloTodo, type Quote, type StoreProduct, type TechProduct } from "../lib/api";
 import { analyze, VERDICT_STYLE, type Analysis, type Point } from "../lib/tracking";
 import { unitPrice } from "../../shared/units";
 import { normalize } from "../../shared/text";
@@ -29,14 +29,39 @@ export function trackFromStoreProduct(p: StoreProduct, query: string): TrackInpu
 export function trackFromQuote(q: Quote, query: string): TrackInput {
   return { name: q.productName, store: q.store, source: "super", query, url: q.url, price: q.price, listPrice: q.listPrice };
 }
-export function isTracked(data: AlacenaData, store: string, name: string, kid?: string): boolean {
-  return data.tracked.some((t) => (kid && t.knastaKid === kid) || (t.store === store && normalize(t.name) === normalize(name)));
+export function trackFromTech(p: Pick<TechProduct, "id" | "name" | "image" | "page" | "price">, query: string, store = "SoloTodo", url?: string): TrackInput {
+  return { name: p.name, store, source: "solotodo", solotodoId: p.id, query, url: url ?? p.page, image: p.image, price: p.price };
+}
+export function isTracked(data: AlacenaData, store: string, name: string, kid?: string, solotodoId?: number): boolean {
+  return data.tracked.some(
+    (t) => (kid && t.knastaKid === kid) || (solotodoId && t.solotodoId === solotodoId) || (t.store === store && normalize(t.name) === normalize(name)),
+  );
+}
+
+/** Para SoloTodo: agrega el historial de 30 días y la tienda más barata de hoy antes de seguirlo. */
+async function withSoloTodoHistory(input: TrackInput): Promise<TrackInput> {
+  if (input.source !== "solotodo" || !input.solotodoId || input.seed) return input;
+  try {
+    const r = await historialSoloTodo(input.solotodoId);
+    const h = r.history;
+    if (!h) return input;
+    return {
+      ...input,
+      price: h.current?.price ?? input.price,
+      listPrice: h.current && h.current.normal > h.current.price ? h.current.normal : input.listPrice,
+      store: h.current?.store ? `${h.current.store} (vía SoloTodo)` : input.store,
+      url: h.current?.url ?? input.url,
+      seed: h.daily.map((d) => ({ t: new Date(`${d.day}T12:00:00`).getTime(), price: d.price })),
+    };
+  } catch {
+    return input;
+  }
 }
 
 /** Botón pequeño "📈 Seguir" que se usa en Precios y Ofertas. */
 export function FollowButton({ data, actions, input, compact }: { data: AlacenaData; actions: Actions; input: TrackInput; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
-  const following = isTracked(data, input.store, input.name, input.knastaKid);
+  const following = isTracked(data, input.store, input.name, input.knastaKid, input.solotodoId);
   return (
     <button
       className="ala-press"
@@ -44,7 +69,7 @@ export function FollowButton({ data, actions, input, compact }: { data: AlacenaD
       onClick={async () => {
         play("pop");
         setBusy(true);
-        await actions.trackProduct(input);
+        await actions.trackProduct(await withSoloTodoHistory(input));
         setBusy(false);
       }}
       title={following ? "Ya sigues este precio (Más → Seguimiento de precios)" : "Seguir el precio de este producto"}
@@ -216,6 +241,7 @@ function AddSearch({ data, actions }: { data: AlacenaData; actions: Actions }) {
   const [loading, setLoading] = useState(false);
   const [stores, setStores] = useState<StoreProduct[]>([]);
   const [supers, setSupers] = useState<Quote[]>([]);
+  const [tech, setTech] = useState<TechProduct[]>([]);
   const [searched, setSearched] = useState("");
 
   const run = async () => {
@@ -226,6 +252,7 @@ function AddSearch({ data, actions }: { data: AlacenaData; actions: Actions }) {
     setSearched(query);
     const [a, b] = await Promise.allSettled([buscarProductos(query), buscarPrecios(query)]);
     setStores(a.status === "fulfilled" ? a.value.products.slice(0, 12) : []);
+    setTech(a.status === "fulfilled" ? (a.value.tech ?? []).slice(0, 8) : []);
     setSupers(b.status === "fulfilled" ? b.value.quotes.slice(0, 8) : []);
     setLoading(false);
   };
@@ -246,8 +273,23 @@ function AddSearch({ data, actions }: { data: AlacenaData; actions: Actions }) {
         </button>
       </form>
       {loading && <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>Buscando en tiendas y supermercados…</div>}
-      {!loading && searched && stores.length === 0 && supers.length === 0 && (
+      {!loading && searched && stores.length === 0 && supers.length === 0 && tech.length === 0 && (
         <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>No encontramos “{searched}”. Prueba con otras palabras.</div>
+      )}
+      {!loading && tech.length > 0 && (
+        <ResultList title="Tecnología y electro (SoloTodo: precio más bajo entre muchas tiendas, con historial)">
+          {tech.map((p) => (
+            <ResultRow
+              key={p.id}
+              image={p.image}
+              name={p.name}
+              store="SoloTodo"
+              price={p.price}
+              url={p.page}
+              action={<FollowButton data={data} actions={actions} input={trackFromTech(p, searched)} compact />}
+            />
+          ))}
+        </ResultList>
       )}
       {!loading && stores.length > 0 && (
         <ResultList title="Tiendas (Falabella, Paris, Ripley, Mercado Libre…)">
@@ -332,6 +374,14 @@ function Detail({ t, data, actions, onBack }: { t: TrackedProduct; data: Alacena
     setAltsLoading(true);
     const same = (name: string) => normalize(name) === normalize(t.name);
     const go = async () => {
+      if (t.source === "solotodo") {
+        const r = await buscarProductos(t.query).catch(() => ({ tech: [] as TechProduct[] }));
+        return (r.tech ?? [])
+          .filter((p) => p.id !== t.solotodoId && !same(p.name))
+          .sort((x, y) => x.price - y.price)
+          .slice(0, 10)
+          .map((p) => ({ key: `st${p.id}`, name: p.name, store: "SoloTodo", price: p.price, url: p.page, image: p.image, note: undefined as string | undefined, input: trackFromTech(p, t.query) }));
+      }
       if (t.source === "knasta") {
         const r = await buscarProductos(t.query).catch(() => ({ products: [] as StoreProduct[] }));
         return r.products
@@ -355,7 +405,7 @@ function Detail({ t, data, actions, onBack }: { t: TrackedProduct; data: Alacena
     return () => {
       alive = false;
     };
-  }, [t.id, t.query, t.source, t.knastaKid, t.name, t.store]);
+  }, [t.id, t.query, t.source, t.knastaKid, t.solotodoId, t.name, t.store]);
 
   const cheaperAlt = a.current != null ? alts.filter((x) => x.price < a.current! * 0.95) : [];
   const box = { padding: 14, borderRadius: 18, background: C.card, border: `1px solid ${C.border}`, marginBottom: 12 } as const;

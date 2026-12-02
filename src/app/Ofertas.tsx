@@ -4,14 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import { C, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import type { StoreProduct } from "../lib/api";
-import { FollowButton, trackFromStoreProduct } from "./Seguimiento";
+import { FollowButton, trackFromStoreProduct, trackFromTech } from "./Seguimiento";
+import { INTERESTS, classify, solotodoCategories } from "../../shared/interests";
 import { authHeaders } from "../lib/api";
 import { relevance } from "../../shared/text";
 import { play } from "../lib/sound";
 
 export type Offer = {
   id: string;
-  source: "Descuentos Rata" | "Knasta";
+  source: "Descuentos Rata" | "Knasta" | "SoloTodo";
   title: string;
   text?: string;
   store?: string;
@@ -23,6 +24,8 @@ export type Offer = {
   sourceUrl?: string;
   postedAt: number;
   knasta?: StoreProduct;
+  solotodo?: { id: number; avg30: number; min30: number; atMin: boolean; page: string };
+  interests?: string[];
 };
 type OffersResponse = { offers: Offer[]; updatedAt?: number; failed?: string[]; error?: string };
 
@@ -32,8 +35,11 @@ const SEEN_KEY = "alacena-ofertas-vistas";
 
 const money = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
 
-async function fetchOffers(): Promise<OffersResponse> {
-  const res = await fetch("/api/ofertas", { headers: await authHeaders() });
+type Prefs = AlacenaData["interests"];
+
+async function fetchOffers(prefs: Prefs): Promise<OffersResponse> {
+  const st = solotodoCategories(prefs?.interests ?? []);
+  const res = await fetch(`/api/ofertas${st.length ? `?st=${st.join(",")}` : ""}`, { headers: await authHeaders() });
   const j = (await res.json().catch(() => null)) as OffersResponse | null;
   if (!j) throw new Error(`Error ${res.status}`);
   return j;
@@ -54,17 +60,31 @@ function writeSeen(t: number) {
   }
 }
 
-/** Cantidad de ofertas nuevas desde la última visita (para la insignia del menú). */
-export function useNewOffersCount(): number {
+/** Intereses de una oferta: los que trae la fuente más los que se deducen del título. */
+export function offerInterests(o: Offer): string[] {
+  return [...new Set([...(o.interests ?? []), ...classify(`${o.title} ${o.store ?? ""}`)])];
+}
+
+/** ¿La oferta es "para ti"? Calza con los intereses o las palabras clave del hogar. */
+export function isForYou(o: Offer, prefs: Prefs): boolean {
+  if (!prefs || (!prefs.interests.length && !prefs.keywords.length)) return true;
+  const text = `${o.title} ${o.store ?? ""}`;
+  if (prefs.keywords.some((k) => k.trim().length >= 2 && relevance(k, text) >= 0.99)) return true;
+  return offerInterests(o).some((i) => prefs.interests.includes(i));
+}
+
+/** Cantidad de ofertas nuevas "para ti" desde la última visita (para la insignia del menú). */
+export function useNewOffersCount(prefs: Prefs): number {
   const [n, setN] = useState(0);
+  const key = JSON.stringify(prefs);
   useEffect(() => {
     let alive = true;
     const check = () =>
-      fetchOffers()
+      fetchOffers(null)
         .then((r) => {
           if (!alive) return;
           const seen = readSeen();
-          setN(seen ? r.offers.filter((o) => o.source === "Descuentos Rata" && o.postedAt > seen).length : 0);
+          setN(seen ? r.offers.filter((o) => o.source === "Descuentos Rata" && o.postedAt > seen && isForYou(o, prefs)).length : 0);
         })
         .catch(() => undefined);
     void check();
@@ -73,7 +93,8 @@ export function useNewOffersCount(): number {
       alive = false;
       clearInterval(t);
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return n;
 }
 
@@ -117,9 +138,11 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
         </a>
       )}
       <div style={{ padding: "12px 14px 10px" }}>
-        {(isNew || wished) && (
+        {(isNew || wished || o.solotodo) && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
             {isNew && <span className="ala-offer-chip" style={{ color: C.red, background: C.redSoft }}>NUEVA</span>}
+            {o.solotodo?.atMin && <span className="ala-offer-chip" style={{ color: C.green, background: C.greenSoft }}>🏆 Precio más bajo del mes</span>}
+            {o.solotodo && o.pct ? <span className="ala-offer-chip" style={{ color: C.blue, background: C.blueSoft }}>📉 {o.pct}% bajo su promedio de 30 días</span> : null}
             {wished && <span className="ala-offer-chip" style={{ color: C.gold, background: C.goldSoft }}>⭐ Coincide con “{wished}”</span>}
           </div>
         )}
@@ -140,6 +163,13 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
                 Link directo 🔗
               </a>
               {o.knasta && <FollowButton data={data} actions={actions} input={trackFromStoreProduct(o.knasta, o.title)} />}
+              {o.solotodo && (
+                <FollowButton
+                  data={data}
+                  actions={actions}
+                  input={trackFromTech({ id: o.solotodo.id, name: o.title, image: o.image, page: o.solotodo.page, price: o.price ?? 0 }, o.title, o.store ? `${o.store} (vía SoloTodo)` : "SoloTodo", o.url)}
+                />
+              )}
             </div>
           </>
         )}
@@ -154,8 +184,9 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
                 vía {o.source}
               </a>
             )}
+            {o.solotodo ? ` · promedio 30 días ${money(o.solotodo.avg30)}` : ""}
           </span>
-          <span>{o.source === "Knasta" ? "hoy" : timeLabel(o.postedAt)}</span>
+          <span>{o.source === "Descuentos Rata" ? timeLabel(o.postedAt) : "hoy"}</span>
         </div>
       </div>
     </article>
@@ -166,6 +197,11 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
   const [res, setRes] = useState<OffersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const prefs = data.interests;
+  const hasPrefs = !!prefs && (prefs.interests.length > 0 || prefs.keywords.length > 0);
+  const [view, setView] = useState<"para-ti" | "todas">(hasPrefs ? "para-ti" : "todas");
+  const [editing, setEditing] = useState(!prefs);
+  const [topic, setTopic] = useState("Todos");
   const [source, setSource] = useState<"Todas" | Offer["source"]>("Todas");
   const [store, setStore] = useState("Todas");
   const [search, setSearch] = useState("");
@@ -174,7 +210,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
 
   const load = (background: boolean) => {
     if (!background) setLoading(true);
-    return fetchOffers()
+    return fetchOffers(prefs)
       .then((r) => {
         setRes(r);
         setFailed(false);
@@ -195,7 +231,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
       document.removeEventListener("visibilitychange", tick);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [JSON.stringify(prefs?.interests ?? [])]);
 
   const offers = res?.offers ?? [];
   // Productos que la familia quiere comprar: se destacan las ofertas que calzan.
@@ -214,6 +250,8 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
   const q = search.trim();
   const filtered = offers.filter(
     (o) =>
+      (view === "todas" || isForYou(o, prefs) || !!wishedOf(o)) &&
+      (topic === "Todos" || offerInterests(o).includes(topic)) &&
       (source === "Todas" || o.source === source) &&
       (store === "Todas" || o.store === store) &&
       (!q || relevance(q, `${o.title} ${o.store ?? ""}`) >= 0.5),
@@ -233,8 +271,82 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
     whiteSpace: "nowrap" as const,
   });
 
+  const topics = INTERESTS.filter((i) => (view === "todas" || !hasPrefs ? true : prefs!.interests.includes(i.key)));
+
   return (
     <div>
+      {editing ? (
+        <InterestsEditor
+          prefs={prefs}
+          onCancel={prefs ? () => setEditing(false) : null}
+          onSave={(interests, keywords) => {
+            void actions.saveInterests(interests, keywords);
+            setEditing(false);
+            setView(interests.length || keywords.length ? "para-ti" : "todas");
+            setTopic("Todos");
+            setShown(PAGE);
+          }}
+        />
+      ) : (
+        <div className="ala-card" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 14, background: C.card, border: `1px solid ${C.border}`, marginBottom: 10 }}>
+          <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+            <div style={{ fontWeight: 800 }}>Intereses de tu hogar</div>
+            <div style={{ color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {hasPrefs
+                ? [...INTERESTS.filter((i) => prefs!.interests.includes(i.key)).map((i) => `${i.icon} ${i.label}`), ...prefs!.keywords.map((k) => `“${k}”`)].join(" · ")
+                : "Sin elegir: ves todas las ofertas"}
+            </div>
+          </div>
+          <button className="ala-press" onClick={() => setEditing(true)} style={{ border: "none", background: C.blueSoft, color: C.blue, borderRadius: 10, padding: "7px 12px", fontWeight: 800, fontSize: 12.5, cursor: "pointer" }}>
+            Cambiar
+          </button>
+        </div>
+      )}
+      {hasPrefs && (
+        <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+          {(
+            [
+              ["para-ti", "✨ Para ti"],
+              ["todas", "Todas las ofertas"],
+            ] as const
+          ).map(([k, l]) => (
+            <button
+              key={k}
+              className="ala-press"
+              onClick={() => {
+                play("tap");
+                setView(k);
+                setTopic("Todos");
+                setShown(PAGE);
+              }}
+              style={{ ...chip(view === k), flex: 1, padding: "8px 0", fontSize: 13.5 }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
+      {topics.length > 1 && (
+        <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 6 }}>
+          {["Todos", ...topics.map((t) => t.key)].map((k) => {
+            const it = INTERESTS.find((i) => i.key === k);
+            return (
+              <button
+                key={k}
+                className="ala-press"
+                style={{ ...chip(topic === k), fontSize: 12, padding: "5px 10px", fontWeight: 600 }}
+                onClick={() => {
+                  play("tap");
+                  setTopic(k);
+                  setShown(PAGE);
+                }}
+              >
+                {it ? `${it.icon} ${it.label}` : "Todos los temas"}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <input
         className="ala-input"
         placeholder="Buscar oferta, ej: freidora, zapatillas, tv"
@@ -247,7 +359,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
         style={{ width: "100%", marginBottom: 8 }}
       />
       <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
-        {(["Todas", "Descuentos Rata", "Knasta"] as const).map((s) => (
+        {(["Todas", "Descuentos Rata", "Knasta", "SoloTodo"] as const).map((s) => (
           <button
             key={s}
             className="ala-press"
@@ -258,7 +370,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
               setShown(PAGE);
             }}
           >
-            {s === "Descuentos Rata" ? "🐭 Descuentos Rata" : s === "Knasta" ? "📉 Knasta" : "Todas"}
+            {s === "Descuentos Rata" ? "🐭 Descuentos Rata" : s === "Knasta" ? "📉 Knasta" : s === "SoloTodo" ? "💻 SoloTodo" : "Todas las fuentes"}
           </button>
         ))}
       </div>
@@ -295,7 +407,11 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
       {failed && !res && (
         <div style={{ fontSize: 13.5, color: C.textMuted, padding: 12 }}>No pudimos cargar las ofertas. Revisa la conexión e intenta de nuevo.</div>
       )}
-      {!loading && res && filtered.length === 0 && <div style={{ fontSize: 13.5, color: C.textMuted, padding: 12 }}>No hay ofertas con ese filtro.</div>}
+      {!loading && res && filtered.length === 0 && (
+        <div style={{ fontSize: 13.5, color: C.textMuted, padding: 12 }}>
+          {view === "para-ti" ? "Ahora no hay ofertas de tus intereses. Mira “Todas las ofertas” o agrega más intereses." : "No hay ofertas con ese filtro."}
+        </div>
+      )}
 
       <div className="ala-offer-list">
         {filtered.slice(0, shown).map((o) => (
@@ -323,7 +439,111 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
         <a href="https://knasta.cl/" target="_blank" rel="noopener noreferrer" style={{ color: C.textMuted }}>
           Knasta
         </a>
-        . Los precios y condiciones (tarjetas, stock) los define cada tienda; revisa en el link antes de comprar.
+        ; tecnología y electro con datos de{" "}
+        <a href="https://www.solotodo.cl/" target="_blank" rel="noopener noreferrer" style={{ color: C.textMuted }}>
+          SoloTodo
+        </a>{" "}
+        (ofertas = precio bajo su promedio de 30 días). Los precios y condiciones (tarjetas, stock) los define cada tienda; revisa en el link antes de comprar.
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Elegir intereses
+function InterestsEditor({ prefs, onSave, onCancel }: { prefs: Prefs; onSave: (interests: string[], keywords: string[]) => void; onCancel: (() => void) | null }) {
+  const [sel, setSel] = useState<string[]>(prefs?.interests ?? []);
+  const [words, setWords] = useState<string[]>(prefs?.keywords ?? []);
+  const [word, setWord] = useState("");
+  const addWord = () => {
+    const w = word.trim().slice(0, 40);
+    if (w.length >= 2 && !words.some((x) => x.toLowerCase() === w.toLowerCase())) setWords([...words, w].slice(0, 40));
+    setWord("");
+  };
+  return (
+    <div className="ala-card" style={{ padding: 14, borderRadius: 18, background: C.card, border: `1px solid ${C.border}`, marginBottom: 12 }}>
+      <div style={{ fontSize: 15, fontWeight: 800 }}>¿Qué le interesa a tu hogar?</div>
+      <div style={{ fontSize: 12.5, color: C.textMuted, margin: "3px 0 10px" }}>
+        Elige temas y verás primero esas ofertas (“Para ti”). Lo comparte todo tu hogar. Tecnología y electro incluyen ofertas de SoloTodo.
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        {INTERESTS.map((i) => {
+          const on = sel.includes(i.key);
+          return (
+            <button
+              key={i.key}
+              className="ala-press"
+              aria-pressed={on}
+              onClick={() => {
+                play("tap");
+                setSel(on ? sel.filter((x) => x !== i.key) : [...sel, i.key]);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "10px 10px",
+                borderRadius: 12,
+                border: `1.5px solid ${on ? C.green : C.border}`,
+                background: on ? C.greenSoft : C.inputBg,
+                color: C.text,
+                fontSize: 13,
+                fontWeight: 700,
+                textAlign: "left",
+                cursor: "pointer",
+              }}
+            >
+              <span style={{ fontSize: 18 }}>{i.icon}</span>
+              <span style={{ flex: 1 }}>{i.label}</span>
+              {on && <span style={{ color: C.green }}>✓</span>}
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 13, fontWeight: 800, marginTop: 12 }}>Marcas o productos específicos (opcional)</div>
+      <div style={{ fontSize: 12, color: C.textMuted, margin: "2px 0 6px" }}>Ej: Ninja, iPhone, Lego, Nike. Siempre te mostraremos sus ofertas.</div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          addWord();
+        }}
+        style={{ display: "flex", gap: 8 }}
+      >
+        <input className="ala-input" placeholder="Escribe y toca Agregar" aria-label="Marca o producto de interés" value={word} onChange={(e) => setWord(e.target.value)} style={{ flex: 1 }} />
+        <button type="submit" className="ala-press" style={{ border: "none", background: C.blueSoft, color: C.blue, borderRadius: 12, padding: "0 12px", fontWeight: 800, cursor: "pointer" }}>
+          Agregar
+        </button>
+      </form>
+      {words.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+          {words.map((w) => (
+            <button
+              key={w}
+              onClick={() => setWords(words.filter((x) => x !== w))}
+              aria-label={`Quitar ${w}`}
+              style={{ border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 999, padding: "5px 10px", fontSize: 12.5, fontWeight: 700, color: C.text, cursor: "pointer" }}
+            >
+              {w} ✕
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+        {onCancel && (
+          <button className="ala-press" onClick={onCancel} style={{ flex: 1, border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 12, padding: "11px 0", fontWeight: 700, color: C.text, cursor: "pointer" }}>
+            Cancelar
+          </button>
+        )}
+        <button
+          className="ala-press"
+          onClick={() => {
+            play("add");
+            const pending = word.trim();
+            onSave(sel, pending.length >= 2 && !words.includes(pending) ? [...words, pending] : words);
+          }}
+          style={{ flex: 2, border: "none", background: C.green, borderRadius: 12, padding: "11px 0", fontWeight: 800, color: "#fff", cursor: "pointer" }}
+        >
+          {sel.length || words.length ? "Guardar intereses" : "Ver todas las ofertas"}
+        </button>
       </div>
     </div>
   );
