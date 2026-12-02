@@ -53,7 +53,19 @@ Puedes:
 - No inventes productos que no existen para update/remove; si no lo encuentras en el resumen, dilo en la respuesta y no generes la acción.
 - Nunca digas que hiciste un cambio si no lo incluiste en "actions".
 - Si llega una nota de voz, transcríbela en "transcript" y respóndela.
-- No puedes cambiar el diseño ni el funcionamiento de la app; si lo piden, explica con amabilidad que eso lo hace quien administra la app.`;
+- No puedes cambiar el diseño ni el funcionamiento de la app; si lo piden, explica con amabilidad que eso lo hace quien administra la app.
+- Incluye UNA acción por cada cambio que menciones en "reply". Si dices "agregué café y leche", deben ir dos acciones add_shopping.
+- En add_reminder usa solo "text" y "due_at"; no uses otros campos.
+
+Ejemplos (fecha actual 2026-03-10T08:00:00-03:00, martes):
+Usuario: "cámbiame la carne de 1 kg a 600 gr"
+→ {"reply":"Listo, dejé la carne en 600 gr.","actions":[{"type":"update_shopping","name":"Carne","qty":600,"unit":"gr"}]}
+Usuario: "recuérdame comprar pan mañana a las 10"
+→ {"reply":"Te lo recuerdo mañana a las 10:00 ⏰","actions":[{"type":"add_reminder","text":"Comprar pan","due_at":"2026-03-11T10:00:00-03:00"}]}
+Usuario: "se acabó el café y queda poca leche"
+→ {"reply":"Anoté café y leche en la lista de compras ☕🥛","actions":[{"type":"add_shopping","name":"Café","qty":1,"unit":"paquete"},{"type":"add_shopping","name":"Leche","qty":1,"unit":"lt"}]}
+Usuario: "¿qué cocino hoy?"
+→ {"reply":"Con arroz, tomates y atún puedes hacer un arroz con atún 🍚","actions":[]}`;
 
 const ACTION_TYPES = [
   "add_shopping", "update_shopping", "remove_shopping", "mark_bought",
@@ -132,8 +144,10 @@ async function askClaude(input: AssistantInput): Promise<AssistantOutput> {
 }
 
 // ---------------------------------------------------------------- Gemini (gratis)
+// Modelos rápidos del plan gratuito, en orden de preferencia (si uno está saturado se prueba el siguiente).
+const GEMINI_MODELS = () => [process.env.GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-3.5-flash-lite"].filter((m): m is string => !!m);
+
 async function askGemini(input: AssistantInput): Promise<AssistantOutput> {
-  const model = process.env.GEMINI_MODEL || "gemini-flash-latest";
   // Gemini exige que la conversación comience con el usuario.
   const history = input.messages.slice(-12);
   while (history.length > 1 && history[0].role !== "user") history.shift();
@@ -148,20 +162,44 @@ async function askGemini(input: AssistantInput): Promise<AssistantOutput> {
     }
     return { role: m.role === "assistant" ? "model" : "user", parts };
   });
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY ?? "" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents,
-      generationConfig: { temperature: 0.4, responseMimeType: "application/json", responseSchema: SCHEMA },
-    }),
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents,
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json", responseSchema: SCHEMA },
   });
-  if (res.status === 429) throw Object.assign(new Error("limite"), { code: "rate" });
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  return clean(text ? JSON.parse(text) : null);
+
+  const started = Date.now();
+  let lastError: unknown = null;
+  for (const model of [...new Set(GEMINI_MODELS())]) {
+    const remaining = 24_000 - (Date.now() - started);
+    if (remaining < 3000) break;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.min(14_000, remaining));
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY ?? "" },
+        body,
+      });
+      if (res.status === 429) {
+        lastError = Object.assign(new Error("limite"), { code: "rate" });
+        continue;
+      }
+      if (!res.ok) {
+        lastError = new Error(`Gemini ${model} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        continue;
+      }
+      const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> };
+      const text = json.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+      return clean(text ? JSON.parse(text) : null);
+    } catch (e) {
+      lastError = e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError ?? new Error("Gemini sin respuesta");
 }
 
 export async function askAssistant(input: AssistantInput): Promise<AssistantOutput> {

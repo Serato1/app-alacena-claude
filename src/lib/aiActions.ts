@@ -63,8 +63,70 @@ export function localNowISO(): string {
   return `${local}${sign}${pad(off / 60)}:${pad(off % 60)} (${Intl.DateTimeFormat().resolvedOptions().timeZone}, ${d.toLocaleDateString("es-CL", { weekday: "long" })})`;
 }
 
+/** Deduce fecha/hora de frases simples: "mañana a las 10", "hoy 18:30", "el viernes", "en 2 horas". */
+export function guessDue(text: string, now = new Date()): number | null {
+  const t = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const d = new Date(now);
+  let dayFound = false;
+  const inMatch = t.match(/en (\d+) (minutos?|horas?|dias?)/);
+  if (inMatch) {
+    const n = parseInt(inMatch[1], 10);
+    const ms = inMatch[2].startsWith("min") ? 6e4 : inMatch[2].startsWith("hora") ? 36e5 : 864e5;
+    return now.getTime() + n * ms;
+  }
+  if (/pasado manana/.test(t)) {
+    d.setDate(d.getDate() + 2);
+    dayFound = true;
+  } else if (/manana/.test(t)) {
+    d.setDate(d.getDate() + 1);
+    dayFound = true;
+  } else if (/\bhoy\b/.test(t)) dayFound = true;
+  const days = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
+  const wd = days.findIndex((x) => new RegExp(`\\b${x}\\b`).test(t));
+  if (!dayFound && wd >= 0) {
+    const diff = (wd - d.getDay() + 7) % 7 || 7;
+    d.setDate(d.getDate() + diff);
+    dayFound = true;
+  }
+  const hm = t.match(/(?:a las|a la|las|tipo|como a las)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|de la tarde|de la noche|de la manana)?/);
+  if (!dayFound && !hm) return null;
+  let hour = 9;
+  let min = 0;
+  if (hm) {
+    hour = parseInt(hm[1], 10);
+    min = hm[2] ? parseInt(hm[2], 10) : 0;
+    const suf = hm[3] ?? "";
+    if ((suf === "pm" || suf.includes("tarde") || suf.includes("noche")) && hour < 12) hour += 12;
+  }
+  d.setHours(hour, min, 0, 0);
+  if (d.getTime() < now.getTime() && !dayFound) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+const UNIT_LABEL = (u?: string) => (u ? ` ${u}` : "");
+/** Frase corta de lo que hizo cada acción, para mostrar al usuario. */
+export function describeAction(a: AIAction): string {
+  const n = a.name ?? "";
+  switch (a.type) {
+    case "add_shopping": return `🛒 Agregado a la lista: ${n}${a.qty ? ` (${a.qty}${UNIT_LABEL(shopUnit(a.unit))})` : ""}`;
+    case "update_shopping": return `✏️ Lista: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.qty ? ` → ${a.qty}${UNIT_LABEL(shopUnit(a.unit))}` : ""}${a.price !== undefined ? ` → ${money(a.price)}` : ""}`;
+    case "remove_shopping": return `🗑️ Quitado de la lista: ${n}`;
+    case "mark_bought": return `✅ Comprado y pasado a la despensa: ${n}`;
+    case "add_pantry": return `🥫 Agregado a la despensa: ${n}${a.qty ? ` (${a.qty}${UNIT_LABEL(pantryUnit(a.unit))})` : ""}`;
+    case "update_pantry": return `✏️ Despensa: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.qty !== undefined ? ` → ${a.qty}${UNIT_LABEL(pantryUnit(a.unit))}` : ""}`;
+    case "remove_pantry": return `🗑️ Quitado de la despensa: ${n}`;
+    case "add_wish": return `⭐ Agregado a deseos: ${n}`;
+    case "update_wish": return `✏️ Deseos: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.price !== undefined ? ` → ${money(a.price)}` : ""}`;
+    case "remove_wish": return `🗑️ Quitado de deseos: ${n}`;
+    case "add_reminder": return `⏰ Recordatorio: ${a.text || n}`;
+    case "complete_reminder": return `✅ Recordatorio hecho: ${a.text || n}`;
+    case "remove_reminder": return `🗑️ Recordatorio borrado: ${a.text || n}`;
+    default: return "";
+  }
+}
+
 /** Ejecuta las acciones devueltas por la IA. Devuelve frases cortas de lo que no se pudo hacer. */
-export async function runActions(list: AIAction[], data: AlacenaData, actions: Actions): Promise<string[]> {
+export async function runActions(list: AIAction[], data: AlacenaData, actions: Actions, userText = ""): Promise<string[]> {
   const problems: string[] = [];
   for (const a of list) {
     const name = (a.name ?? "").trim();
@@ -157,8 +219,10 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
         case "add_reminder": {
           const text = (a.text || name).trim();
           if (!text) break;
-          const due = a.due_at ? Date.parse(a.due_at) : NaN;
-          await actions.addReminder(text.slice(0, 300), Number.isFinite(due) ? due : null);
+          const parsed = a.due_at ? Date.parse(a.due_at) : NaN;
+          const due = Number.isFinite(parsed) ? parsed : guessDue(userText);
+          a.due_at = due ? new Date(due).toISOString() : undefined;
+          await actions.addReminder(text.slice(0, 300), due);
           break;
         }
         case "complete_reminder":

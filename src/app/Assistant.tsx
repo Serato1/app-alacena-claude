@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { C, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
-import { buildContext, localNowISO, runActions, type AIAction } from "../lib/aiActions";
+import { buildContext, describeAction, localNowISO, runActions, type AIAction } from "../lib/aiActions";
 import { buscarPrecios } from "../lib/api";
 import { play, vibrate } from "../lib/sound";
 
@@ -110,12 +110,29 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
         return copy;
       });
     }
-    const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions) : [];
+    const userText = out.transcript || q;
+    const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions, userText) : [];
     if (out.actions?.length) {
       play("add");
       vibrate(12);
     }
-    say({ from: "bot", text: out.reply + (problems.length ? `\n(Ojo: ${problems.join("; ")}.)` : "") });
+    const done = (out.actions ?? [])
+      .map((a) => {
+        const line = describeAction(a);
+        if (a.type === "add_reminder" && a.due_at) {
+          const when = new Date(a.due_at).toLocaleString("es-CL", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+          return `${line} (${when})`;
+        }
+        return line;
+      })
+      .filter(Boolean);
+    say({
+      from: "bot",
+      text:
+        out.reply +
+        (done.length ? `\n\nCambios hechos:\n${done.join("\n")}` : "") +
+        (problems.length ? `\n(Ojo: ${problems.join("; ")}.)` : ""),
+    });
     return true;
   }
 
