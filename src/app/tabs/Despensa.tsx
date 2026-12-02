@@ -1,0 +1,279 @@
+import { useState } from "react";
+import {
+  C,
+  CATEGORY_COLORS,
+  MEAT_CUTS,
+  PANTRY_CATEGORIES,
+  PANTRY_UNITS,
+  grams,
+  pantryHint,
+  type AlacenaData,
+} from "../../lib/alacena";
+import type { Actions } from "../../lib/useAlacena";
+import {
+  Chip,
+  DeleteButton,
+  Empty,
+  Field,
+  FormCard,
+  HintBox,
+  LinkButton,
+  PrimaryButton,
+  Row,
+  Segmented,
+  Select,
+  SmallButton,
+  rowCard,
+} from "../../components/ui";
+
+type Props = { data: AlacenaData; actions: Actions };
+
+export function Despensa({ data, actions }: Props) {
+  const [view, setView] = useState<"alacena" | "carniceria">("alacena");
+  return (
+    <div>
+      <Segmented
+        value={view}
+        onChange={setView}
+        options={[
+          { id: "alacena", label: "🥫 Alacena" },
+          { id: "carniceria", label: "🥩 Carnicería" },
+        ]}
+      />
+      <div className="ala-view" key={view}>
+        {view === "alacena" ? <Alacena data={data} actions={actions} /> : <Carniceria data={data} actions={actions} />}
+      </div>
+    </div>
+  );
+}
+
+function Alacena({ data, actions }: Props) {
+  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", cat: "Otros" });
+  const [search, setSearch] = useState("");
+  const [catFilter, setCatFilter] = useState<string | null>(null);
+
+  function add() {
+    const qty = parseFloat(form.qty);
+    if (!form.name.trim() || !qty || qty <= 0) return;
+    void actions.addPantry(form.name.trim(), qty, form.unit, form.cat);
+    setForm({ name: "", qty: "", unit: form.unit, cat: form.cat });
+  }
+
+  const term = search.trim().toLowerCase();
+  const filtered = data.pantry.filter((p) => (!catFilter || p.cat === catFilter) && (!term || p.name.toLowerCase().includes(term)));
+  const extraCats = [...new Set(data.pantry.map((p) => p.cat))].filter((c) => !PANTRY_CATEGORIES.includes(c));
+  const allCats = [...PANTRY_CATEGORIES, ...extraCats];
+  const usedCats = allCats.filter((c) => data.pantry.some((p) => p.cat === c));
+  const groups = allCats.map((cat) => ({ cat, items: filtered.filter((p) => p.cat === cat) })).filter((g) => g.items.length);
+  const filtering = term !== "" || catFilter !== null;
+
+  return (
+    <div>
+      <FormCard accent={C.green}>
+        <Row>
+          <Field placeholder="Ej: Arroz" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v })} flex={2} />
+          <Field placeholder="Cant." label="Cantidad" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} type="number" flex={1} />
+        </Row>
+        <Row>
+          <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={PANTRY_UNITS} flex={1} />
+          <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={PANTRY_CATEGORIES} flex={1.4} />
+        </Row>
+        <PrimaryButton onClick={add} label="Agregar a la alacena" color={C.green} />
+      </FormCard>
+
+      {data.pantry.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ position: "relative" }}>
+            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 14, opacity: 0.5 }}>🔍</span>
+            <input
+              className="ala-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar en la despensa"
+              aria-label="Buscar en la despensa"
+              style={{ width: "100%", padding: "10px 34px", borderRadius: 14 }}
+            />
+            {search !== "" && (
+              <button
+                onClick={() => setSearch("")}
+                aria-label="Borrar búsqueda"
+                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: "transparent", color: C.textMuted, fontSize: 16, cursor: "pointer", padding: 4 }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {usedCats.length > 1 && (
+            <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", padding: "10px 0 2px" }}>
+              <Chip text="Todo" active={catFilter === null} onClick={() => setCatFilter(null)} />
+              {usedCats.map((c) => (
+                <Chip
+                  key={c}
+                  text={c}
+                  color={CATEGORY_COLORS[c] ?? C.green}
+                  active={catFilter === c}
+                  onClick={() => setCatFilter(catFilter === c ? null : c)}
+                />
+              ))}
+            </div>
+          )}
+          {filtering && (
+            <div style={{ fontSize: 12, color: C.textMuted, marginTop: 8 }}>
+              {filtered.length} de {data.pantry.length} {data.pantry.length === 1 ? "producto" : "productos"}
+            </div>
+          )}
+        </div>
+      )}
+
+      {data.pantry.length === 0 && <Empty text="Tu alacena está vacía. Agrega lo que tengas en casa." />}
+      {data.pantry.length > 0 && filtered.length === 0 && <Empty text="Ningún producto coincide con la búsqueda." />}
+
+      {groups.map((g) => (
+        <div style={{ marginTop: 18 }} key={g.cat}>
+          <div style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, color: CATEGORY_COLORS[g.cat] ?? C.textMuted, marginBottom: 8 }}>
+            {g.cat}
+          </div>
+          {g.items.map((p) => (
+            <div className="ala-card" style={rowCard} key={p.id}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{p.name}</div>
+                <div style={{ fontSize: 13, color: p.qty <= 0 ? C.red : C.textMuted }}>
+                  {p.qty <= 0 ? "Sin stock" : `${p.qty} ${p.unit}`}
+                  {p.addedBy ? ` · agregado por ${p.addedBy}` : ""}
+                </div>
+              </div>
+              <SmallButton onClick={() => void actions.changePantryQty(p, -1)} label="–" aria={`Quitar 1 a ${p.name}`} />
+              <SmallButton onClick={() => void actions.changePantryQty(p, 1)} label="+" aria={`Agregar 1 a ${p.name}`} />
+              <DeleteButton onClick={() => void actions.removePantry(p)} label={`Eliminar ${p.name}`} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const toGrams = (amount: string, unit: string) => {
+  const n = parseFloat(amount);
+  return n > 0 ? (unit === "kg" ? n * 1000 : n) : 0;
+};
+
+function Carniceria({ data, actions }: Props) {
+  const [form, setForm] = useState({ name: "", corte: "Vacuno", amount: "", amountUnit: "kg", portionSize: "300" });
+  const [editing, setEditing] = useState<Record<string, string | undefined>>({});
+
+  const total = toGrams(form.amount, form.amountUnit);
+  const portion = parseFloat(form.portionSize);
+  const portions = portion > 0 ? Math.floor(total / portion) : 0;
+  const leftover = portion > 0 ? total - portions * portion : 0;
+
+  function add() {
+    if (!form.name.trim() || !total || !portion || portion <= 0) return;
+    void actions.addButcher(form.name.trim(), form.corte, total, portion);
+    setForm({ ...form, name: "", amount: "" });
+  }
+
+  function savePortion(id: string, value: string | undefined) {
+    const g = parseFloat(value ?? "");
+    if (!g || g <= 0) return;
+    void actions.updatePortionSize(id, g);
+    setEditing((e) => ({ ...e, [id]: undefined }));
+  }
+
+  return (
+    <div>
+      <FormCard accent={C.clay}>
+        <Row>
+          <Field placeholder="Ej: Posta negra" label="Carne" value={form.name} onChange={(v) => setForm({ ...form, name: v })} flex={2} />
+          <Select label="Tipo" value={form.corte} onChange={(v) => setForm({ ...form, corte: v })} options={MEAT_CUTS} flex={1.3} />
+        </Row>
+        <Row>
+          <Field placeholder="Cantidad comprada" value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} type="number" flex={1} />
+          <Select label="Unidad" value={form.amountUnit} onChange={(v) => setForm({ ...form, amountUnit: v })} options={["kg", "g"]} flex={0.7} />
+        </Row>
+        <div style={{ fontSize: 12, color: C.clay, fontWeight: 700, marginBottom: 6 }}>Separar en porciones de:</div>
+        <Row>
+          {["150", "200", "300", "500"].map((g) => {
+            const active = form.portionSize === g;
+            return (
+              <button
+                key={g}
+                className="ala-press"
+                onClick={() => setForm({ ...form, portionSize: g })}
+                aria-pressed={active}
+                style={{
+                  flex: 1,
+                  padding: "8px 0",
+                  borderRadius: 10,
+                  border: active ? `1.5px solid ${C.clay}` : `1px solid ${C.border}`,
+                  background: active ? C.clay : C.inputBg,
+                  color: active ? "#fff" : C.text,
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                {g}g
+              </button>
+            );
+          })}
+        </Row>
+        <Row>
+          <Field placeholder="o gramos por porción" value={form.portionSize} onChange={(v) => setForm({ ...form, portionSize: v })} type="number" flex={1} />
+        </Row>
+        {total > 0 && portion > 0 && (
+          <div style={{ fontSize: 13, color: C.clay, marginBottom: 8 }}>
+            = {portions} porciones de {form.portionSize} g{leftover > 0 ? ` (sobran ${leftover.toFixed(0)} g)` : ""}
+          </div>
+        )}
+        <HintBox hint={pantryHint(form.name, data.pantry)} />
+        <PrimaryButton onClick={add} label="Registrar compra" color={C.clay} />
+      </FormCard>
+
+      {data.butcher.length === 0 && <Empty text="Registra una compra de carne para dividirla en porciones del mes." />}
+
+      <div style={{ marginTop: 18 }}>
+        {data.butcher.map((b) => {
+          const totalPortions = Math.floor(b.totalGrams / b.gramsPerPortion);
+          const left = Math.floor(b.remainingGrams / b.gramsPerPortion);
+          return (
+            <div className="ala-card" style={{ ...rowCard, flexDirection: "column", alignItems: "stretch", gap: 10 }} key={b.id}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{b.name}</div>
+                  <div style={{ fontSize: 12, color: C.textMuted }}>
+                    {b.corte} · {grams(b.totalGrams)} totales{b.date ? ` · ${b.date}` : ""}
+                    {b.addedBy ? ` · ${b.addedBy}` : ""}
+                  </div>
+                </div>
+                <DeleteButton onClick={() => void actions.removeButcher(b)} label={`Eliminar ${b.name}`} />
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: C.claySoft, borderRadius: 12, padding: "10px 12px" }}>
+                <div>
+                  <div style={{ fontSize: 21, fontWeight: 800, color: C.clay }}>
+                    {left}/{totalPortions}
+                  </div>
+                  <div style={{ fontSize: 12, color: C.textMuted }}>
+                    porciones de {b.gramsPerPortion} g ({b.remainingGrams.toFixed(0)} g restantes)
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <SmallButton onClick={() => void actions.usePortion(b, 1)} label="Usar 1" wide />
+                  <SmallButton onClick={() => void actions.usePortion(b, -1)} label="+" aria="Devolver una porción" />
+                </div>
+              </div>
+              {editing[b.id] === undefined ? (
+                <LinkButton color={C.clay} label="Cambiar gramos por porción" onClick={() => setEditing((e) => ({ ...e, [b.id]: String(b.gramsPerPortion) }))} />
+              ) : (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Field placeholder="g por porción" value={editing[b.id] ?? ""} onChange={(v) => setEditing((e) => ({ ...e, [b.id]: v }))} type="number" flex={1} />
+                  <SmallButton onClick={() => savePortion(b.id, editing[b.id])} label="OK" wide />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

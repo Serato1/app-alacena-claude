@@ -1,0 +1,245 @@
+// Búsqueda de productos en las tiendas en línea de supermercados chilenos.
+// Se ejecuta en el servidor (funciones de Vercel), nunca en el navegador.
+// Cada tienda es "mejor esfuerzo": si una falla, las demás siguen funcionando.
+
+export type StoreName = "Jumbo" | "Santa Isabel" | "Unimarc" | "Líder";
+export const STORES: StoreName[] = ["Jumbo", "Santa Isabel", "Unimarc", "Líder"];
+
+export type Product = { store: StoreName; productName: string; price: number; url?: string };
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const TIMEOUT_MS = 8000;
+
+/** Enlace de búsqueda en la web de cada tienda (siempre disponible como respaldo). */
+export function storeSearchUrl(store: StoreName, query: string): string {
+  const q = encodeURIComponent(query);
+  switch (store) {
+    case "Jumbo":
+      return `https://www.jumbo.cl/busqueda?ft=${q}`;
+    case "Santa Isabel":
+      return `https://www.santaisabel.cl/busqueda?ft=${q}`;
+    case "Unimarc":
+      return `https://www.unimarc.cl/search?q=${q}`;
+    case "Líder":
+      return `https://super.lider.cl/search?query=${q}`;
+  }
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: ctrl.signal,
+      headers: { "user-agent": UA, accept: "application/json, text/html;q=0.9", "accept-language": "es-CL,es;q=0.9", ...(init.headers ?? {}) },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toPrice(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "string") {
+    const n = Number(v.replace(/[^\d,]/g, "").replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+// --------------------------------------------------- Jumbo y Santa Isabel (Cencosud)
+const CENCOSUD = {
+  Jumbo: { host: "pwcdauseo-zone.cnstrc.com", key: "key_JopvNXKS61kwGkBe", site: "https://www.jumbo.cl" },
+  "Santa Isabel": { host: "ac.cnstrc.com", key: "key_c73M3GMIWJ8AcNnd", site: "https://www.santaisabel.cl" },
+} as const;
+
+async function searchCencosud(store: "Jumbo" | "Santa Isabel", query: string, limit: number): Promise<Product[]> {
+  const cfg = CENCOSUD[store];
+  const params = new URLSearchParams({
+    key: cfg.key,
+    i: crypto.randomUUID(),
+    s: "1",
+    c: "ciojs-2.1436.4",
+    page: "1",
+    num_results_per_page: String(limit),
+    _dt: String(Date.now()),
+  });
+  const res = await fetchWithTimeout(`https://${cfg.host}/search/${encodeURIComponent(query)}?${params}`);
+  if (!res.ok) throw new Error(`${store} ${res.status}`);
+  const json = (await res.json()) as { response?: { results?: Array<{ value?: string; data?: Record<string, unknown> }> } };
+  const out: Product[] = [];
+  for (const r of json.response?.results ?? []) {
+    const d = r.data ?? {};
+    const price = toPrice(d.sellingPrice ?? d.price);
+    if (!price) continue;
+    if (d.stockLevel && d.stockLevel !== "in-stock") continue;
+    const name = String(r.value ?? d.ProductName ?? "").trim();
+    if (!name) continue;
+    const url = typeof d.url === "string" && d.url.startsWith("http") ? d.url : typeof d.DetailUrl === "string" ? cfg.site + d.DetailUrl : undefined;
+    const brand = typeof d.BrandName === "string" && !name.toLowerCase().includes(d.BrandName.toLowerCase()) ? ` ${d.BrandName}` : "";
+    out.push({ store, productName: name + brand, price, url });
+  }
+  return out;
+}
+
+// --------------------------------------------------- Unimarc
+async function searchUnimarc(query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout("https://bff-unimarc-ecommerce.unimarc.cl/catalog/product/search", {
+    method: "POST",
+    headers: { "content-type": "application/json", channel: "UNIMARC", source: "web", version: "1.0.0" },
+    body: JSON.stringify({ from: "0", to: String(limit - 1), searching: query, promotionsOnly: false, orderBy: "", userTriggered: true }),
+  });
+  if (!res.ok) throw new Error(`Unimarc ${res.status}`);
+  const json = (await res.json()) as {
+    availableProducts?: Array<{ price?: { price?: unknown }; item?: { name?: string; brand?: string; slug?: string } }>;
+  };
+  const out: Product[] = [];
+  for (const p of json.availableProducts ?? []) {
+    const price = toPrice(p.price?.price);
+    const name = (p.item?.name ?? "").trim();
+    if (!price || !name) continue;
+    const brand = p.item?.brand && !name.toLowerCase().includes(p.item.brand.toLowerCase()) ? ` ${p.item.brand}` : "";
+    out.push({ store: "Unimarc", productName: name + brand, price, url: p.item?.slug ? `https://www.unimarc.cl/product${p.item.slug}` : undefined });
+  }
+  return out;
+}
+
+// --------------------------------------------------- Líder (suele bloquear servidores; se intenta igual)
+async function searchLider(query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout(`https://super.lider.cl/search?query=${encodeURIComponent(query)}`, { redirect: "manual" });
+  if (!res.ok) throw new Error(`Líder ${res.status}`);
+  const html = await res.text();
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!m) throw new Error("Líder sin datos");
+  const data = JSON.parse(m[1]) as unknown;
+  const found: Array<Record<string, unknown>> = [];
+  const walk = (node: unknown) => {
+    if (found.length || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      const first = node[0] as Record<string, unknown> | undefined;
+      if (first && typeof first === "object" && first.__typename === "Product") {
+        found.push(...(node as Array<Record<string, unknown>>));
+        return;
+      }
+      node.forEach(walk);
+      return;
+    }
+    Object.values(node).forEach(walk);
+  };
+  walk(data);
+  const out: Product[] = [];
+  for (const p of found.slice(0, limit * 2)) {
+    const info = (p.priceInfo ?? {}) as Record<string, unknown>;
+    const price = toPrice(info.linePrice ?? info.itemPrice);
+    const name = String(p.name ?? "").trim();
+    if (!price || !name) continue;
+    out.push({ store: "Líder", productName: name, price, url: typeof p.canonicalUrl === "string" ? `https://super.lider.cl${p.canonicalUrl}` : undefined });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export async function searchStore(store: StoreName, query: string, limit = 5): Promise<Product[]> {
+  switch (store) {
+    case "Jumbo":
+    case "Santa Isabel":
+      return searchCencosud(store, query, limit);
+    case "Unimarc":
+      return searchUnimarc(query, limit);
+    case "Líder":
+      return searchLider(query, limit);
+  }
+}
+
+// --------------------------------------------------- Relevancia
+const STOP = new Set(["de", "la", "el", "los", "las", "en", "con", "sin", "y", "para", "x"]);
+export function normalize(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function tokens(s: string): string[] {
+  return normalize(s)
+    .split(" ")
+    .filter((t) => t.length > 1 && !STOP.has(t))
+    .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t));
+}
+/** Qué fracción de las palabras buscadas aparece en el nombre del producto (0 a 1). */
+export function relevance(query: string, productName: string): number {
+  const q = tokens(query);
+  if (!q.length) return 0;
+  const p = tokens(productName);
+  const hits = q.filter((t) => p.some((w) => w.startsWith(t) || t.startsWith(w))).length;
+  return hits / q.length;
+}
+
+// --------------------------------------------------- Caché en memoria (2 horas)
+const TTL = 5 * 60 * 1000; // 5 minutos: precios casi en tiempo real sin saturar a las tiendas
+const cache = new Map<string, { at: number; value: unknown }>();
+export async function cached<T>(key: string, force: boolean, fn: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (!force && hit && Date.now() - hit.at < TTL) return hit.value as T;
+  const value = await fn();
+  cache.set(key, { at: Date.now(), value });
+  if (cache.size > 500) cache.delete(cache.keys().next().value as string);
+  return value;
+}
+
+/** Busca en todas las tiendas en paralelo; devuelve resultados y qué tiendas fallaron. */
+export async function searchAll(query: string, force: boolean, stores: StoreName[] = STORES, limit = 5) {
+  const results = await Promise.all(
+    stores.map(async (store) => {
+      try {
+        const items = await cached(`${store}:${normalize(query)}:${limit}`, force, () => searchStore(store, query, limit));
+        return { store, items, ok: true };
+      } catch {
+        return { store, items: [] as Product[], ok: false };
+      }
+    }),
+  );
+  return results;
+}
+
+/** Si la búsqueda es un código de barras, intenta obtener el nombre del producto. */
+export async function resolveBarcode(query: string): Promise<string> {
+  const code = query.replace(/\s/g, "");
+  if (!/^\d{8,14}$/.test(code)) return query;
+  try {
+    const res = await fetchWithTimeout(
+      `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_es,brands,quantity`,
+    );
+    if (!res.ok) return query;
+    const j = (await res.json()) as { status?: number; product?: { product_name?: string; product_name_es?: string; brands?: string } };
+    const name = (j.product?.product_name_es || j.product?.product_name || "").trim();
+    if (j.status !== 1 || !name) return query;
+    const brand = (j.product?.brands ?? "").split(",")[0]?.trim();
+    return brand && !name.toLowerCase().includes(brand.toLowerCase()) ? `${name} ${brand}` : name;
+  } catch {
+    return query;
+  }
+}
+
+export function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extraHeaders },
+  });
+}
+
+export async function readJson<T>(req: Request, maxBytes: number): Promise<T | null> {
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > maxBytes) return null;
+  const text = await req.text();
+  if (text.length > maxBytes) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}

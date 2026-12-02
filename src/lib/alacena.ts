@@ -1,0 +1,239 @@
+// Constantes, tema y utilidades compartidas de Mi Alacena.
+
+export const PANTRY_CATEGORIES = [
+  "Carnes",
+  "Frutas y verduras",
+  "Granos y pastas",
+  "Enlatados",
+  "Lácteos",
+  "Snacks",
+  "Bebidas",
+  "Limpieza",
+  "Otros",
+];
+export const PANTRY_UNITS = ["unid", "kg", "g", "L", "ml", "paquete"];
+export const SHOPPING_UNITS = ["unid", "kg", "gr", "lt", "ml", "paquete"];
+export const SHOPPING_CATEGORIES = [
+  "Carne",
+  "Pollo",
+  "Pescado",
+  "Embutidos",
+  "Arroz y granos",
+  "Frutas y verduras",
+  "Lácteos",
+  "Enlatados",
+  "Snacks",
+  "Bebidas",
+  "Limpieza",
+  "Otros",
+];
+const SHOPPING_TO_PANTRY: Record<string, string> = {
+  Carne: "Carnes",
+  Pollo: "Carnes",
+  Pescado: "Carnes",
+  Embutidos: "Carnes",
+  "Arroz y granos": "Granos y pastas",
+};
+/** Convierte una categoría de compras en una categoría de despensa. */
+export function pantryCategoryFor(shoppingCat: string): string {
+  const cat = SHOPPING_TO_PANTRY[shoppingCat] ?? shoppingCat;
+  return PANTRY_CATEGORIES.includes(cat) ? cat : "Otros";
+}
+/** Convierte unidades de compras a las de la despensa (gr → g, lt → L). */
+export function pantryUnitFor(shoppingUnit: string): string {
+  return ({ gr: "g", lt: "L" } as Record<string, string>)[shoppingUnit] ?? shoppingUnit;
+}
+
+export const MEAT_CUTS = ["Vacuno", "Pollo", "Cerdo", "Pescado", "Cordero", "Otro"];
+export const PET_KINDS = ["Perro", "Gato", "Conejo", "Ave", "Pez", "Otro"];
+export const AVATARS = ["🙂", "👩", "👨", "👵", "👴", "🧑‍🍳", "👧", "🧑"];
+export const PROFILE_KEY = "alacena-my-profile-v1";
+
+export const C = {
+  bg: "#F4F6F5",
+  card: "#FFFFFF",
+  border: "#E4E8E6",
+  text: "#0F1A17",
+  textMuted: "#64706C",
+  header: "#0B3B33",
+  headerText: "#F0FDF9",
+  headerSub: "#9DD9C7",
+  green: "#0F766E",
+  greenSoft: "#E6F6F3",
+  blue: "#0369A1",
+  blueSoft: "#E8F2F9",
+  clay: "#C2410C",
+  claySoft: "#FDF0E8",
+  gold: "#B45309",
+  goldSoft: "#FBF2E3",
+  red: "#BE123C",
+  redSoft: "#FDECF0",
+  inputBg: "#F8FAF9",
+};
+export const SHADOW = "0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05)";
+
+export const CATEGORY_COLORS: Record<string, string> = {
+  Carne: C.clay,
+  Pollo: C.gold,
+  Pescado: C.blue,
+  Embutidos: C.red,
+  "Arroz y granos": "#A16207",
+  "Frutas y verduras": C.green,
+  Carnes: C.clay,
+  "Granos y pastas": C.gold,
+  Enlatados: C.blue,
+  Lácteos: "#6D28D9",
+  Snacks: C.red,
+  Bebidas: C.blue,
+  Limpieza: "#0E7490",
+  Otros: C.textMuted,
+};
+
+/** Fecha local de hoy en formato YYYY-MM-DD. */
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Días completos entre dos fechas YYYY-MM-DD (nunca negativo). */
+export function daysBetween(from: string | null | undefined, to: string): number {
+  if (!from) return 0;
+  const a = new Date(`${from}T00:00:00`).getTime();
+  const b = new Date(`${to}T00:00:00`).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  return Math.max(0, Math.round((b - a) / 864e5));
+}
+
+export function timeAgo(ms: number): string {
+  const s = Math.floor((Date.now() - ms) / 1000);
+  if (s < 60) return "recién";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  return `hace ${Math.floor(s / 86400)} d`;
+}
+
+export function money(n: number): string {
+  return "$" + Math.round(n || 0).toLocaleString("es-CL");
+}
+
+export function grams(g: number): string {
+  return g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${Math.round(g)} g`;
+}
+
+export type Hint = { level: "buy" | "ok" | "maybe"; text: string } | null;
+
+const STOP = new Set(["de", "la", "el", "los", "las", "en", "con", "sin", "y", "para", "x"]);
+function words(s: string): string[] {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !STOP.has(w))
+    .map((w) => (w.length > 3 && w.endsWith("es") ? w.slice(0, -2) : w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w));
+}
+const sameName = (a: string, b: string) => words(a).join(" ") === words(b).join(" ");
+
+/** Busca en la despensa productos iguales o parecidos al nombre dado. */
+export function findInPantry(name: string, pantry: PantryItem[]): { exact: PantryItem | null; similar: PantryItem[] } {
+  const exact = pantry.find((p) => sameName(p.name, name)) ?? null;
+  if (exact) return { exact, similar: [] };
+  const q = words(name);
+  if (!q.length) return { exact: null, similar: [] };
+  const main = q[0];
+  const similar = pantry.filter((p) => {
+    const w = words(p.name);
+    return w.some((x) => x === main || (main.length >= 4 && (x.startsWith(main) || main.startsWith(x)) && x.length >= 4));
+  });
+  return { exact: null, similar: similar.slice(0, 2) };
+}
+
+/** Indica si conviene comprar algo según lo que hay en la despensa. */
+export function pantryHint(name: string, pantry: PantryItem[]): Hint {
+  if (!name.trim()) return null;
+  const { exact, similar } = findInPantry(name, pantry);
+  if (exact) {
+    if (exact.qty <= 0) return { level: "buy", text: `${exact.name} está sin stock en la alacena · conviene comprarlo` };
+    return exact.qty <= 1
+      ? { level: "buy", text: `Queda solo ${exact.qty} ${exact.unit} de ${exact.name} en la alacena · conviene comprarlo` }
+      : { level: "ok", text: `Ya tienes ${exact.qty} ${exact.unit} en la alacena · revisa si lo necesitas` };
+  }
+  const inStock = similar.filter((p) => p.qty > 0);
+  if (inStock.length) {
+    return {
+      level: "maybe",
+      text: `No está tal cual, pero tienes ${inStock.map((p) => `${p.name} (${p.qty} ${p.unit})`).join(" y ")}`,
+    };
+  }
+  return { level: "buy", text: "No hay en la despensa · conviene comprarlo" };
+}
+
+export function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  return "No pudimos completar la acción. Inténtalo de nuevo.";
+}
+
+// ---------- Tipos de datos ----------
+export type Profile = { name: string; avatar: string };
+
+export type PantryItem = { id: string; name: string; qty: number; unit: string; cat: string; addedBy: string | null };
+export type ShoppingItem = {
+  id: string;
+  name: string;
+  qty: number;
+  unit: string;
+  price: number;
+  cat: string;
+  addedBy: string | null;
+};
+export type ButcherItem = {
+  id: string;
+  name: string;
+  corte: string;
+  totalGrams: number;
+  gramsPerPortion: number;
+  remainingGrams: number;
+  date: string;
+  addedBy: string | null;
+};
+export type WishItem = {
+  id: string;
+  name: string;
+  store: string;
+  price: number;
+  link: string;
+  done: boolean;
+  addedBy: string | null;
+};
+export type PetItem = {
+  id: string;
+  name: string;
+  kind: string;
+  foodName: string;
+  totalGrams: number;
+  dailyGrams: number;
+  remainingGrams: number;
+  date: string;
+  autoDaily: boolean;
+  lastAutoDate: string;
+  addedBy: string | null;
+};
+export type ActivityItem = {
+  id: string;
+  who: string;
+  avatar: string | null;
+  action: string;
+  text: string;
+  time: number;
+};
+export type AlacenaData = {
+  pantry: PantryItem[];
+  shopping: ShoppingItem[];
+  butcher: ButcherItem[];
+  wishlist: WishItem[];
+  pets: PetItem[];
+  activity: ActivityItem[];
+};
+export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [] };

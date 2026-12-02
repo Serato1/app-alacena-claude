@@ -1,79 +1,62 @@
-# Alacena — lista para desplegar
+# Mi Alacena
 
-Reconstrucción completa del proyecto (antes solo tenías la pantalla de autenticación). Ahora es un
-proyecto **Vite + React + TypeScript + Supabase** estándar — más simple de desplegar tú solo que el
-original en TanStack Start.
+App para organizar la despensa y las compras de la casa. Funciona en el celular (se instala como app), tablet y computador.
+Cada persona entra con **su propia cuenta** y cada hogar tiene **su despensa privada**. Para compartir un hogar se invita por correo.
 
-## Qué incluye
+**Stack:** Vite + React + TypeScript · Supabase (login, base de datos, tiempo real) · funciones serverless en Vercel (`/api`).
 
-- App completa: alacena, lista de compras, carnicería (por porciones), mascotas (ración diaria con
-  descuento automático), deseos, actividad del hogar.
-- Autenticación real con Supabase (email + contraseña).
-- Datos compartidos en tiempo real entre todos los miembros del hogar (Supabase Realtime).
-- Escáner de código de barras con la cámara (busca el nombre real del producto en Open Food Facts).
-- Buscador de precios en Líder, Jumbo, Santa Isabel y Unimarc.
-- Instalable como app (PWA): ícono, pantalla completa, funciona sin conexión para lo último visto.
-- Row Level Security en la base de datos: nadie puede ver ni editar los datos de un hogar ajeno.
+## Qué hace
 
-## 1. Instalar y probar en local
+| Sección | Qué incluye |
+|---|---|
+| **Inicio** | Resumen: productos, lo que se está acabando, total estimado de la próxima compra, últimos movimientos. |
+| **Despensa** | Alacena por categorías con búsqueda y filtros, y **Carnicería** (divide la carne en porciones y descuenta al usar). |
+| **Compras** | **Mi lista**: anotas lo que hay que comprar y te dice si **ya hay o no en la despensa** (también detecta productos parecidos). Subes o bajas cantidades y el **total se recalcula al instante**. Marcar como comprado lo pasa a la despensa. <br>**Precios**: precios **en vivo** de Jumbo, Santa Isabel, Unimarc y Líder; se actualizan solos cada 2 minutos y marcan si subieron o bajaron. <br>**Dónde**: compara tu lista completa entre supermercados y te dice dónde conviene. |
+| **Hogar** | **Mascotas** (comida restante, días que alcanza, descuento diario automático), **Deseos** y **Actividad** (quién hizo qué). |
+| **Hogares** | Crear varios hogares, invitar con código (WhatsApp / copiar), aceptar invitaciones, quitar accesos. |
+
+Extras: cámara para escanear códigos de barras (nombre desde Open Food Facts) o reconocer productos por foto (IA, opcional),
+sonidos y vibración, PWA instalable que abre sin conexión, todo sincronizado en tiempo real entre dispositivos.
+
+## Probar en local
 
 ```bash
 npm install
-cp .env.example .env   # completa con tus llaves de Supabase (paso 2)
 npm run dev
 ```
 
-## 2. Crear el proyecto en Supabase
+Abre http://localhost:5173. Por defecto usa el proyecto de Supabase de `.env.production`. Para otro proyecto, copia
+`.env.example` a `.env.local` y completa los valores. `npm run dev` también atiende `/api/*`, así que los precios funcionan en local.
 
-1. Crea un proyecto en [supabase.com/dashboard](https://supabase.com/dashboard).
-2. **SQL Editor** → pega y ejecuta todo `supabase/schema.sql`.
-3. **Authentication → Providers** → habilita Email/Password. Si quieres que la gente entre de
-   inmediato sin confirmar correo, desactiva "Confirm email" (útil mientras pruebas).
-4. **Project Settings → API** → copia `Project URL` y `anon public key` a tu `.env`:
-   ```env
-   VITE_SUPABASE_URL=https://TU-PROYECTO.supabase.co
-   VITE_SUPABASE_PUBLISHABLE_KEY=TU_ANON_KEY
-   ```
+## Desplegar en Vercel
 
-## 3. Desplegar en Vercel (recomendado)
+1. Importa este repositorio en [vercel.com/new](https://vercel.com/new). Detecta Vite solo; no hay que cambiar nada.
+2. (Opcional) En **Settings → Environment Variables** agrega `ANTHROPIC_API_KEY` para activar "Tomar foto".
+   Sin ella, la app funciona igual y el escáner de código de barras sigue disponible.
+3. Deploy. Las funciones de `/api` corren en São Paulo (`gru1`) para estar cerca de las tiendas chilenas.
 
-1. Sube esta carpeta a un repositorio de GitHub.
-2. En [vercel.com](https://vercel.com) → **Add New Project** → importa el repo. Vercel detecta Vite
-   automáticamente.
-3. En **Settings → Environment Variables** agrega `VITE_SUPABASE_URL` y
-   `VITE_SUPABASE_PUBLISHABLE_KEY` con los mismos valores de tu `.env`.
-4. Deploy. La carpeta `/api` se despliega sola como función serverless — no necesitas configurar nada
-   extra para el buscador de precios.
+### Importante: permitir el nuevo dominio en Supabase
 
-Netlify también funciona (build command `npm run build`, publish directory `dist`), pero las funciones
-serverless en `/api` requieren mover `api/precios.ts` a `netlify/functions/` con su propio formato si
-prefieres esa plataforma.
+En Supabase → **Authentication → URL Configuration**:
 
-## 4. Invitar a alguien más a tu hogar
+- **Site URL**: la dirección final de la app (por ejemplo `https://mi-alacena.vercel.app`).
+- **Redirect URLs**: agrega esa misma dirección y `http://localhost:5173` para probar en local.
 
-Todos los que crean cuenta reciben automáticamente su propio hogar. Para compartirlo con tu pareja o
-familia, en **SQL Editor** de Supabase:
+Sin esto, el enlace del correo y el botón de Google no devuelven a la app.
 
-```sql
-select invite_member('TU-HOUSEHOLD-ID', 'correo-de-la-otra-persona@ejemplo.com');
-```
+## Base de datos
 
-(esa persona ya debe tener una cuenta creada en la app). Puedes encontrar tu `household_id` en la tabla
-`household_members` del **Table Editor**.
+`supabase/schema.sql` describe todas las tablas, funciones e invitaciones con Row Level Security. Tu proyecto actual
+**ya tiene** este esquema; el archivo sirve para crear un proyecto nuevo desde cero (SQL Editor → pegar → Run) o como referencia.
 
-## Cosas importantes que debes saber
+Cómo funciona la privacidad:
 
-- **El buscador de precios es "mejor esfuerzo", no garantizado.** Jumbo, Santa Isabel y Unimarc
-  corren sobre la misma plataforma (VTEX) y expone una API de búsqueda pública que uso desde el
-  servidor — es una técnica común y razonablemente estable. Líder usa una plataforma distinta y es
-  más frágil: si Líder no devuelve resultados, no es un bug, es que su sitio cambió. No pude probar
-  estos endpoints contra los sitios reales desde este entorno (mi sandbox no tiene salida a esos
-  dominios), así que **pruébalo apenas despliegues** y avísame si algún supermercado no trae
-  resultados para ajustar ese scraper puntual.
-- **El escáner de cámara necesita HTTPS** (Vercel te lo da gratis) y permiso de cámara del navegador.
-- **Nunca subas tu `.env` a GitHub** — ya está en `.gitignore`. Y nunca uses la `service_role key` de
-  Supabase en el frontend; solo la `anon public key`.
-- Los datos de cada hogar viven como un solo bloque JSON (`households.app_data`). Es simple y
-  funciona muy bien para una familia. Si más adelante quieres reportes o consultas más finas (ej.
-  "gasto en carne este mes"), el siguiente paso natural es separar `pantry`, `shopping`, `butcher`,
-  etc. en tablas propias — puedo ayudarte con eso cuando lo necesites.
+- Cada tabla está protegida por RLS: solo los integrantes de un hogar pueden leer o modificar sus datos.
+- Una invitación es un código de un solo uso, ligado a un correo, que vence en 7 días; el administrador puede cancelarla.
+- Solo quien administra el hogar puede invitar o quitar accesos.
+
+## Notas sobre los precios
+
+Los precios se consultan en las tiendas en línea de cada cadena (no en la sucursal) y se guardan 5 minutos en el servidor.
+Son "mejor esfuerzo": si una tienda cambia su web o bloquea la consulta, la app lo indica y ofrece un enlace directo para
+buscar en esa tienda. Líder es la que más suele bloquear este tipo de consultas.

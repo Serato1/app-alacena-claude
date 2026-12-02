@@ -1,0 +1,421 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase } from "./supabase";
+import {
+  EMPTY_DATA,
+  daysBetween,
+  grams,
+  pantryCategoryFor,
+  pantryUnitFor,
+  today,
+  type AlacenaData,
+  type ButcherItem,
+  type PantryItem,
+  type PetItem,
+  type Profile,
+  type ShoppingItem,
+  type WishItem,
+} from "./alacena";
+
+const num = (v: unknown) => (typeof v === "number" ? v : parseFloat(String(v ?? 0)) || 0);
+const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity"] as const;
+
+type Row = Record<string, unknown> & { id: string };
+
+/** Carga y sincroniza en tiempo real todos los datos de un hogar. */
+export function useAlacena(profile: Profile | null, householdId: string) {
+  const [error, setError] = useState("");
+  const [data, setData] = useState<AlacenaData>(EMPTY_DATA);
+  const [loaded, setLoaded] = useState(false);
+  const loadSeq = useRef(0);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    try {
+      const q = (t: string) =>
+        supabase.from(t).select("*").eq("household_id", householdId).order("created_at", { ascending: true });
+      const [pantry, shopping, butcher, wishlist, pets, activity] = await Promise.all([
+        q("pantry"),
+        q("shopping"),
+        q("butcher"),
+        q("wishlist"),
+        q("pets"),
+        supabase
+          .from("activity")
+          .select("*")
+          .eq("household_id", householdId)
+          .order("created_at", { ascending: false })
+          .limit(60),
+      ]);
+      for (const r of [pantry, shopping, butcher, wishlist, pets, activity]) if (r.error) throw r.error;
+
+      // Descuento automático diario de comida de mascotas (idempotente: fija last_auto_date en hoy).
+      const day = today();
+      const petRows = ((pets.data ?? []) as Row[]).map((p) => ({ ...p }));
+      for (const p of petRows) {
+        if (!p.auto_daily) continue;
+        const days = daysBetween(p.last_auto_date as string, day);
+        if (days <= 0) continue;
+        const remaining = Math.max(0, +(num(p.remaining_grams) - days * num(p.daily_grams)).toFixed(0));
+        p.remaining_grams = remaining;
+        p.last_auto_date = day;
+        await supabase
+          .from("pets")
+          .update({ remaining_grams: remaining, last_auto_date: day })
+          .eq("id", p.id)
+          .eq("household_id", householdId)
+          .throwOnError();
+      }
+      if (seq !== loadSeq.current) return;
+
+      const rows = (r: { data: unknown }) => (r.data ?? []) as Row[];
+      setData({
+        pantry: rows(pantry).map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          qty: num(e.qty),
+          unit: String(e.unit ?? "unid"),
+          cat: String(e.cat ?? "Otros"),
+          addedBy: (e.added_by as string) ?? null,
+        })),
+        shopping: rows(shopping).map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          qty: num(e.qty),
+          unit: String(e.unit ?? "unid"),
+          price: num(e.price),
+          cat: String(e.cat ?? "Otros"),
+          addedBy: (e.added_by as string) ?? null,
+        })),
+        butcher: rows(butcher).map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          corte: String(e.corte ?? ""),
+          totalGrams: num(e.total_grams),
+          gramsPerPortion: num(e.grams_per_portion) || 1,
+          remainingGrams: num(e.remaining_grams),
+          date: String(e.date ?? ""),
+          addedBy: (e.added_by as string) ?? null,
+        })),
+        wishlist: rows(wishlist).map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          store: String(e.store ?? ""),
+          price: num(e.price),
+          link: String(e.link ?? ""),
+          done: Boolean(e.done),
+          addedBy: (e.added_by as string) ?? null,
+        })),
+        pets: petRows.map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          kind: String(e.kind ?? ""),
+          foodName: String(e.food_name ?? ""),
+          totalGrams: num(e.total_grams),
+          dailyGrams: num(e.daily_grams),
+          remainingGrams: num(e.remaining_grams),
+          date: String(e.date ?? ""),
+          autoDaily: Boolean(e.auto_daily),
+          lastAutoDate: String(e.last_auto_date ?? ""),
+          addedBy: (e.added_by as string) ?? null,
+        })),
+        activity: rows(activity).map((e) => ({
+          id: e.id,
+          who: String(e.who ?? ""),
+          avatar: (e.avatar as string) ?? null,
+          action: String(e.action ?? ""),
+          text: String(e.text ?? ""),
+          time: new Date(String(e.created_at)).getTime(),
+        })),
+      });
+      setLoaded(true);
+      setError("");
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      setError(
+        e && typeof e === "object" && "message" in e
+          ? String((e as { message: unknown }).message)
+          : "No pudimos conectar con tu hogar. Revisa la conexión e inténtalo de nuevo.",
+      );
+    }
+  }, [householdId]);
+
+  useEffect(() => {
+    void load();
+    // Agrupa ráfagas de cambios en una sola recarga.
+    let pending: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(() => void load(), 250);
+    };
+    let channel = supabase.channel(`alacena:${householdId}`);
+    for (const table of TABLES) {
+      channel = channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table, filter: `household_id=eq.${householdId}` },
+        schedule,
+      );
+    }
+    channel.subscribe();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
+    const timer = window.setInterval(onVisible, 30000);
+    return () => {
+      ++loadSeq.current;
+      window.clearTimeout(pending);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
+      window.clearInterval(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [load, householdId]);
+
+  const who = profile?.name ?? null;
+  const hh = householdId;
+
+  const log = useCallback(
+    async (action: string, text: string) => {
+      if (!profile) return;
+      await supabase
+        .from("activity")
+        .insert({ household_id: hh, who: profile.name, avatar: profile.avatar, action, text })
+        .throwOnError();
+    },
+    [profile, hh],
+  );
+
+  const patch = (fn: (d: AlacenaData) => AlacenaData) => setData((d) => fn(d));
+
+  // ---------- Despensa ----------
+  const addPantry = async (name: string, qty: number, unit: string, cat: string) => {
+    await supabase.from("pantry").insert({ household_id: hh, name, qty, unit, cat, added_by: who }).throwOnError();
+    await log("add", `agregó ${name} (${qty} ${unit}) a la alacena`);
+    await load();
+  };
+  const changePantryQty = async (item: PantryItem, delta: number) => {
+    const qty = Math.max(0, +(item.qty + delta).toFixed(2));
+    patch((d) => ({ ...d, pantry: d.pantry.map((p) => (p.id === item.id ? { ...p, qty } : p)) }));
+    await supabase.from("pantry").update({ qty }).eq("id", item.id).eq("household_id", hh).throwOnError();
+  };
+  const removePantry = async (item: PantryItem) => {
+    await supabase.from("pantry").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
+    await log("remove", `quitó ${item.name} de la alacena`);
+    await load();
+  };
+
+  // ---------- Compras ----------
+  const addShopping = async (name: string, qty: number, unit: string, price: number, cat = "Otros") => {
+    await supabase
+      .from("shopping")
+      .insert({ household_id: hh, name, qty, unit, price, cat, unit_price: price, added_by: who })
+      .throwOnError();
+    await log("add", `agregó ${name} a la lista de compras`);
+    await load();
+  };
+  const updateShopping = async (id: string, changes: Partial<Pick<ShoppingItem, "name" | "qty" | "unit" | "cat" | "price">>) => {
+    patch((d) => ({ ...d, shopping: d.shopping.map((s) => (s.id === id ? { ...s, ...changes } : s)) }));
+    const row: Record<string, unknown> = {};
+    if (changes.name !== undefined) row.name = changes.name;
+    if (changes.qty !== undefined) row.qty = changes.qty;
+    if (changes.unit !== undefined) row.unit = changes.unit;
+    if (changes.cat !== undefined) row.cat = changes.cat;
+    if (changes.price !== undefined) {
+      row.price = changes.price;
+      row.unit_price = changes.price;
+    }
+    await supabase.from("shopping").update(row).eq("id", id).eq("household_id", hh).throwOnError();
+  };
+  const removeShopping = async (item: ShoppingItem) => {
+    await supabase.from("shopping").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
+    await log("remove", `quitó ${item.name} de la lista de compras`);
+    await load();
+  };
+  const markBought = async (item: ShoppingItem) => {
+    const unit = pantryUnitFor(item.unit);
+    patch((d) => ({ ...d, shopping: d.shopping.filter((s) => s.id !== item.id) }));
+    const existing = dataRef.current.pantry.find(
+      (p) => p.name.toLowerCase() === item.name.toLowerCase() && pantryUnitFor(p.unit) === unit,
+    );
+    if (existing) {
+      await supabase
+        .from("pantry")
+        .update({ qty: +(existing.qty + item.qty).toFixed(2) })
+        .eq("id", existing.id)
+        .eq("household_id", hh)
+        .throwOnError();
+    } else {
+      await supabase
+        .from("pantry")
+        .insert({ household_id: hh, name: item.name, qty: item.qty, unit, cat: pantryCategoryFor(item.cat), added_by: who })
+        .throwOnError();
+    }
+    await supabase.from("shopping").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
+    await log("buy", `compró ${item.name} y lo agregó a la alacena`);
+    await load();
+  };
+
+  // ---------- Carnicería ----------
+  const addButcher = async (name: string, corte: string, totalGrams: number, gramsPerPortion: number) => {
+    await supabase
+      .from("butcher")
+      .insert({
+        household_id: hh,
+        name,
+        corte,
+        total_grams: totalGrams,
+        grams_per_portion: gramsPerPortion,
+        remaining_grams: totalGrams,
+        added_by: who,
+      })
+      .throwOnError();
+    await log("add", `agregó ${name} (${grams(totalGrams)}) a la carnicería`);
+    await load();
+  };
+  const usePortion = async (item: ButcherItem, portions: number) => {
+    const remaining = Math.max(0, Math.min(item.totalGrams, +(item.remainingGrams - portions * item.gramsPerPortion).toFixed(0)));
+    patch((d) => ({ ...d, butcher: d.butcher.map((b) => (b.id === item.id ? { ...b, remainingGrams: remaining } : b)) }));
+    await supabase.from("butcher").update({ remaining_grams: remaining }).eq("id", item.id).eq("household_id", hh).throwOnError();
+    if (portions > 0) await log("portion", `usó 1 porción de ${item.name} (${item.gramsPerPortion} g)`);
+    await load();
+  };
+  const updatePortionSize = async (id: string, g: number) => {
+    await supabase.from("butcher").update({ grams_per_portion: g }).eq("id", id).eq("household_id", hh).throwOnError();
+    await load();
+  };
+  const removeButcher = async (item: ButcherItem) => {
+    await supabase.from("butcher").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
+    await log("remove", `eliminó el registro de ${item.name} de la carnicería`);
+    await load();
+  };
+
+  // ---------- Deseos ----------
+  const addWish = async (name: string, store: string, price: number, link: string) => {
+    await supabase.from("wishlist").insert({ household_id: hh, name, store, price, link, added_by: who }).throwOnError();
+    await log("add", `agregó ${name} a la lista de deseos`);
+    await load();
+  };
+  const toggleWish = async (item: WishItem) => {
+    const done = !item.done;
+    patch((d) => ({ ...d, wishlist: d.wishlist.map((w) => (w.id === item.id ? { ...w, done } : w)) }));
+    await supabase.from("wishlist").update({ done }).eq("id", item.id).eq("household_id", hh).throwOnError();
+  };
+  const removeWish = async (item: WishItem) => {
+    await supabase.from("wishlist").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
+    await log("remove", `quitó ${item.name} de la lista de deseos`);
+    await load();
+  };
+
+  // ---------- Mascotas ----------
+  const addPet = async (name: string, kind: string, foodName: string, totalGrams: number, daily: number) => {
+    const dailyGrams = kind === "Gato" && !daily ? 60 : daily;
+    await supabase
+      .from("pets")
+      .insert({
+        household_id: hh,
+        name,
+        kind,
+        food_name: foodName,
+        total_grams: totalGrams,
+        daily_grams: dailyGrams,
+        remaining_grams: totalGrams,
+        auto_daily: kind === "Gato",
+        last_auto_date: today(),
+        added_by: who,
+      })
+      .throwOnError();
+    await log("add", `agregó comida de ${name} (${grams(totalGrams)})`);
+    await load();
+  };
+  const toggleAutoDaily = async (pet: PetItem) => {
+    const auto = !pet.autoDaily;
+    patch((d) => ({ ...d, pets: d.pets.map((p) => (p.id === pet.id ? { ...p, autoDaily: auto } : p)) }));
+    await supabase
+      .from("pets")
+      .update({ auto_daily: auto, last_auto_date: today() })
+      .eq("id", pet.id)
+      .eq("household_id", hh)
+      .throwOnError();
+    await log(
+      auto ? "add" : "remove",
+      `${auto ? "activó" : "desactivó"} el descuento diario automático de ${pet.name} (${pet.dailyGrams} g/día)`,
+    );
+    await load();
+  };
+  const feedPet = async (pet: PetItem, times: number) => {
+    const remaining = Math.max(0, +(pet.remainingGrams - times * pet.dailyGrams).toFixed(0));
+    patch((d) => ({ ...d, pets: d.pets.map((p) => (p.id === pet.id ? { ...p, remainingGrams: remaining } : p)) }));
+    await supabase.from("pets").update({ remaining_grams: remaining }).eq("id", pet.id).eq("household_id", hh).throwOnError();
+    if (times > 0) await log("portion", `alimentó a ${pet.name} (${pet.dailyGrams} g)`);
+    await load();
+  };
+  const refillPet = async (pet: PetItem, addGrams: number) => {
+    await supabase
+      .from("pets")
+      .update({
+        total_grams: +(pet.totalGrams + addGrams).toFixed(0),
+        remaining_grams: +(pet.remainingGrams + addGrams).toFixed(0),
+      })
+      .eq("id", pet.id)
+      .eq("household_id", hh)
+      .throwOnError();
+    await log("add", `agregó ${grams(addGrams)} de comida para ${pet.name}`);
+    await load();
+  };
+  const updateDailyGrams = async (id: string, g: number) => {
+    await supabase.from("pets").update({ daily_grams: g }).eq("id", id).eq("household_id", hh).throwOnError();
+    await load();
+  };
+  const removePet = async (pet: PetItem) => {
+    await supabase.from("pets").delete().eq("id", pet.id).eq("household_id", hh).throwOnError();
+    await log("remove", `eliminó el registro de comida de ${pet.name}`);
+    await load();
+  };
+
+  // Envuelve cada acción: si falla, muestra un aviso y recarga el estado real.
+  function safe<A extends unknown[]>(fn: (...a: A) => Promise<void>) {
+    return async (...args: A) => {
+      setError("");
+      try {
+        await fn(...args);
+      } catch {
+        setError("No se pudo guardar el cambio. Revisa tu conexión: recargamos los datos para mostrarte el estado real.");
+        void load();
+      }
+    };
+  }
+
+  return {
+    error,
+    retry: load,
+    data,
+    loaded,
+    actions: {
+      addPantry: safe(addPantry),
+      changePantryQty: safe(changePantryQty),
+      removePantry: safe(removePantry),
+      addShopping: safe(addShopping),
+      updateShopping: safe(updateShopping),
+      removeShopping: safe(removeShopping),
+      markBought: safe(markBought),
+      addButcher: safe(addButcher),
+      usePortion: safe(usePortion),
+      updatePortionSize: safe(updatePortionSize),
+      removeButcher: safe(removeButcher),
+      addWish: safe(addWish),
+      toggleWish: safe(toggleWish),
+      removeWish: safe(removeWish),
+      addPet: safe(addPet),
+      feedPet: safe(feedPet),
+      refillPet: safe(refillPet),
+      updateDailyGrams: safe(updateDailyGrams),
+      toggleAutoDaily: safe(toggleAutoDaily),
+      removePet: safe(removePet),
+    },
+  };
+}
+
+export type Actions = ReturnType<typeof useAlacena>["actions"];

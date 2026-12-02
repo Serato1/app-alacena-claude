@@ -1,0 +1,83 @@
+// Llamadas a las funciones del servidor (/api/*) y a Open Food Facts.
+
+export type Quote = { store: string; productName: string; price: number; url?: string };
+export type FailedStore = { store: string; url: string };
+export type PriceResult = { quotes: Quote[]; name?: string; updatedAt?: number; failedStores?: FailedStore[]; error?: string };
+
+export type CompareStore = { store: string; found: number; cheapestCount: number; totalWithFallback: number };
+export type CompareItem = {
+  name: string;
+  qty: number;
+  bestPrice: number | null;
+  bestStore: string | null;
+  quotes: { store: string; price: number }[];
+};
+export type CompareResult = {
+  stores: CompareStore[];
+  items: CompareItem[];
+  recommended: string | null;
+  savings: number;
+  updatedAt?: number;
+  failedStores?: FailedStore[];
+  error?: string;
+};
+
+export type RecognizeResult = { name?: string; barcode?: string; error?: string };
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(res.ok ? "Respuesta inválida del servidor" : `Error ${res.status}`);
+  }
+  if (!res.ok && !(json && typeof json === "object" && "error" in json)) throw new Error(`Error ${res.status}`);
+  return json as T;
+}
+
+export const buscarPrecios = (query: string, force = false) => post<PriceResult>("/api/precios", { query, force });
+
+export const compararSupermercados = (body: {
+  items: { name: string; qty: number }[];
+  comuna: string | null;
+  store: string | null;
+  sucursal: string | null;
+  force: boolean;
+}) => post<CompareResult>("/api/comparar", body);
+
+export const reconocerFoto = (imageDataUrl: string) => post<RecognizeResult>("/api/reconocer", { imageDataUrl });
+
+/** Busca el nombre de un producto por su código de barras en Open Food Facts. */
+export async function nombrePorCodigo(code: string): Promise<string | null> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(
+      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,product_name_es,brands,quantity`,
+      { signal: ctrl.signal },
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const j = (await res.json()) as {
+      status?: number;
+      product?: { product_name?: string; product_name_es?: string; brands?: string; quantity?: string };
+    };
+    if (j.status !== 1 || !j.product) return null;
+    const p = j.product;
+    const base = (p.product_name_es || p.product_name || "").trim();
+    if (!base) return null;
+    const brand = (p.brands || "").split(",")[0]?.trim();
+    const parts = [base];
+    if (brand && !base.toLowerCase().includes(brand.toLowerCase())) parts.push(brand);
+    if (p.quantity) parts.push(p.quantity.trim());
+    return parts.join(" ");
+  } catch {
+    return null;
+  }
+}

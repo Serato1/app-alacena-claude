@@ -1,0 +1,26 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles.css";
+import { AuthGate } from "./auth/AuthGate";
+import { MainApp } from "./app/MainApp";
+import { Privacidad, Terminos } from "./pages/Legal";
+
+function Root() {
+  const path = window.location.pathname.replace(/\/+$/, "");
+  if (path === "/privacidad") return <Privacidad />;
+  if (path === "/terminos") return <Terminos />;
+  return <AuthGate>{(householdId, session) => <MainApp householdId={householdId} session={session} key={`${session.user.id}:${householdId}`} />}</AuthGate>;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <Root />
+  </StrictMode>,
+);
+
+// Instala el service worker para que la app funcione como PWA (solo en producción).
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  });
+}

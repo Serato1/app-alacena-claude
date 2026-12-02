@@ -1,0 +1,813 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  C,
+  CATEGORY_COLORS,
+  SHOPPING_CATEGORIES,
+  SHOPPING_UNITS,
+  money,
+  pantryHint,
+  type AlacenaData,
+  type ShoppingItem,
+} from "../../lib/alacena";
+import type { Actions } from "../../lib/useAlacena";
+import { buscarPrecios, compararSupermercados, type CompareResult, type PriceResult } from "../../lib/api";
+import { COMUNAS, guardarSucursal, leerSucursal, sucursalPorId, sucursalesDe, type PreferenciaSucursal } from "../../lib/sucursales";
+import { useHouseholdId } from "../../auth/household";
+import { play, vibrate } from "../../lib/sound";
+import { CameraCapture } from "../../components/CameraCapture";
+import {
+  DeleteButton,
+  Empty,
+  Field,
+  FormCard,
+  HintBox,
+  PrimaryButton,
+  Row,
+  Segmented,
+  Select,
+  panel,
+  rowCard,
+  sectionLabel,
+} from "../../components/ui";
+
+type Props = { data: AlacenaData; actions: Actions };
+
+export function Compras({ data, actions }: Props) {
+  const [view, setView] = useState<"lista" | "precios" | "donde">("lista");
+  return (
+    <div>
+      <Segmented
+        value={view}
+        onChange={setView}
+        options={[
+          { id: "lista", label: "📝 Mi lista" },
+          { id: "precios", label: "🔍 Precios" },
+          { id: "donde", label: "📍 Dónde" },
+        ]}
+      />
+      <div className="ala-view" key={view}>
+        {view === "lista" && <Lista data={data} actions={actions} />}
+        {view === "precios" && <Precios data={data} actions={actions} />}
+        {view === "donde" && <Donde data={data} />}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Lista
+function Lista({ data, actions }: Props) {
+  const householdId = useHouseholdId();
+  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", price: "", cat: "Carne" });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [pref, setPref] = useState<PreferenciaSucursal>({ cadena: null, comuna: null, sucursalId: null });
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => setPref(leerSucursal(householdId)), [householdId]);
+
+  function addFromCamera(name: string) {
+    const n = name.trim();
+    if (!n) return;
+    void actions.addShopping(n, 1, form.unit, 0, form.cat);
+    vibrate(12);
+    play("add");
+    setNotice(`Agregado: ${n} · si quieres, edítalo para ponerle precio`);
+  }
+
+  function add() {
+    if (!form.name.trim()) return;
+    void actions.addShopping(
+      form.name.trim(),
+      form.qty ? parseFloat(form.qty) || 1 : 1,
+      form.unit,
+      form.price ? parseFloat(form.price) || 0 : 0,
+      form.cat,
+    );
+    setForm({ name: "", qty: "", unit: form.unit, price: "", cat: form.cat });
+  }
+
+  const total = data.shopping.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
+  const noPrice = data.shopping.filter((i) => !i.price).length;
+  const known = new Set(SHOPPING_CATEGORIES);
+  const groups = [
+    ...SHOPPING_CATEGORIES.filter((c) => c !== "Otros").map((cat) => ({ cat, items: data.shopping.filter((i) => i.cat === cat) })),
+    { cat: "Otros", items: data.shopping.filter((i) => i.cat === "Otros" || !known.has(i.cat)) },
+  ].filter((g) => g.items.length);
+
+  return (
+    <div>
+      <FormCard accent={C.blue}>
+        <Row>
+          <Field placeholder="Ej: Leche" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v })} flex={2} />
+          <Field placeholder="Cant." label="Cantidad" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} type="number" flex={1} />
+        </Row>
+        <Row>
+          <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={SHOPPING_UNITS} flex={1} />
+          <Field placeholder="Precio unit. $" label="Precio unitario" value={form.price} onChange={(v) => setForm({ ...form, price: v })} type="number" flex={1} />
+        </Row>
+        <Row>
+          <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={SHOPPING_CATEGORIES} flex={1} />
+        </Row>
+        <HintBox hint={pantryHint(form.name, data.pantry)} />
+        <PrimaryButton onClick={add} label="Agregar a la lista" color={C.blue} />
+      </FormCard>
+
+      <CameraCapture mode="add" onDetect={addFromCamera} />
+
+      <div style={{ fontSize: 12, color: C.textMuted, marginTop: 8 }}>
+        {pref.cadena || pref.comuna
+          ? `Precios de ${pref.cadena ?? "todos los supermercados"}${pref.comuna ? ` · ${pref.comuna}` : ""}. Cámbialo en la pestaña Dónde.`
+          : "Elige tu sucursal en la pestaña Dónde para comparar precios."}
+      </div>
+      {notice && (
+        <div className="ala-view" style={{ fontSize: 12.5, color: C.text, marginTop: 6 }}>
+          {notice}
+        </div>
+      )}
+
+      {data.shopping.length === 0 && <Empty text="No tienes nada pendiente por comprar." />}
+
+      {data.shopping.length > 0 && (
+        <div
+          className="ala-hero"
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: C.headerText, borderRadius: 16, padding: "13px 16px", marginTop: 16 }}
+        >
+          <span style={{ fontSize: 13, color: C.headerSub, fontWeight: 600 }}>
+            Total lista
+            {noPrice > 0 && (
+              <span style={{ display: "block", fontSize: 11.5, fontWeight: 500, marginTop: 2 }}>
+                {noPrice === 1 ? "1 producto sin precio" : `${noPrice} productos sin precio`}
+              </span>
+            )}
+          </span>
+          <span style={{ fontSize: 21, fontWeight: 800 }}>{money(total)}</span>
+        </div>
+      )}
+
+      {groups.map((g) => (
+        <div style={{ marginTop: 18 }} key={g.cat}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, color: CATEGORY_COLORS[g.cat] ?? C.textMuted }}>
+              {g.cat}
+            </span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: C.textMuted }}>
+              {money(g.items.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0))}
+            </span>
+          </div>
+          {g.items.map((item) => {
+            if (editing === item.id) {
+              return (
+                <EditShopping
+                  key={item.id}
+                  item={item}
+                  onSave={(changes) => {
+                    void actions.updateShopping(item.id, changes);
+                    play("pop");
+                    vibrate(10);
+                    setEditing(null);
+                  }}
+                  onCancel={() => setEditing(null)}
+                />
+              );
+            }
+            const hint = pantryHint(item.name, data.pantry);
+            return (
+              <div key={item.id}>
+                <div className="ala-card" style={rowCard}>
+                  <button
+                    className="ala-press"
+                    onClick={() => {
+                      play("pop");
+                      vibrate(14);
+                      void actions.markBought(item);
+                    }}
+                    title="Marcar como comprado"
+                    aria-label={`Marcar ${item.name} como comprado`}
+                    style={{ width: 26, height: 26, borderRadius: "50%", border: `2px solid ${C.blue}`, background: "transparent", marginRight: 4, cursor: "pointer", flexShrink: 0 }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>{item.name}</div>
+                    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 3, fontSize: 13, color: C.textMuted }}>
+                      <QtyStepper item={item} onChange={(qty) => void actions.updateShopping(item.id, { qty })} />
+                      <span>
+                        {item.price ? (
+                          <>
+                            {money(item.price)}/{item.unit} · <b style={{ color: C.text }}>{money(item.price * item.qty)}</b>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => setEditing(item.id)}
+                            style={{ border: "none", background: "transparent", color: C.blue, fontWeight: 700, padding: 0, cursor: "pointer", fontSize: 13, textDecoration: "underline" }}
+                          >
+                            poner precio
+                          </button>
+                        )}
+                        {item.addedBy ? ` · ${item.addedBy}` : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    className="ala-press"
+                    onClick={() => {
+                      play("tap");
+                      setEditing(item.id);
+                    }}
+                    title="Editar"
+                    aria-label={`Editar ${item.name}`}
+                    style={{ width: 34, height: 34, borderRadius: 10, border: `1px solid ${C.border}`, background: C.inputBg, cursor: "pointer", fontSize: 14 }}
+                  >
+                    ✏️
+                  </button>
+                  <DeleteButton onClick={() => void actions.removeShopping(item)} label={`Eliminar ${item.name}`} />
+                </div>
+                {hint && (
+                  <div style={{ marginTop: -4, marginBottom: 8 }}>
+                    <HintBox hint={hint} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {data.shopping.length > 0 && (
+        <div style={{ fontSize: 12, color: C.textMuted, marginTop: 10, textAlign: "center" }}>Toca el círculo para pasarlo a tu alacena</div>
+      )}
+    </div>
+  );
+}
+
+function QtyStepper({ item, onChange }: { item: ShoppingItem; onChange: (qty: number) => void }) {
+  const step = item.unit === "unid" || item.unit === "paquete" ? 1 : 0.5;
+  function change(delta: number) {
+    const next = +(item.qty + delta).toFixed(2);
+    if (next < step) return;
+    play("tap");
+    vibrate(8);
+    onChange(next);
+  }
+  const b = {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    border: `1px solid ${C.border}`,
+    background: C.inputBg,
+    color: C.text,
+    fontSize: 15,
+    lineHeight: 1,
+    cursor: "pointer",
+    flexShrink: 0,
+  } as const;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+      <button className="ala-press" style={b} onClick={() => change(-step)} disabled={item.qty <= step} aria-label={`Quitar ${step} a ${item.name}`}>
+        –
+      </button>
+      <span style={{ minWidth: 54, textAlign: "center", fontWeight: 700, color: C.text }}>
+        {item.qty} {item.unit}
+      </span>
+      <button className="ala-press" style={b} onClick={() => change(step)} aria-label={`Agregar ${step} a ${item.name}`}>
+        +
+      </button>
+    </span>
+  );
+}
+
+function EditShopping({
+  item,
+  onSave,
+  onCancel,
+}: {
+  item: ShoppingItem;
+  onSave: (c: Pick<ShoppingItem, "name" | "qty" | "unit" | "price" | "cat">) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(item.name);
+  const [qty, setQty] = useState(String(item.qty));
+  const [unit, setUnit] = useState(item.unit);
+  const [price, setPrice] = useState(item.price ? String(item.price) : "");
+  const [cat, setCat] = useState(item.cat);
+  const q = parseFloat(qty) || 0;
+  const p = parseFloat(price) || 0;
+  return (
+    <div className="ala-card" style={{ ...rowCard, display: "block" }}>
+      <Row>
+        <Field placeholder="Nombre" value={name} onChange={setName} flex={2} />
+        <Field placeholder="Cant." value={qty} onChange={setQty} type="number" flex={1} />
+      </Row>
+      <Row>
+        <Select label="Unidad" value={unit} onChange={setUnit} options={SHOPPING_UNITS.includes(unit) ? SHOPPING_UNITS : [unit, ...SHOPPING_UNITS]} flex={1} />
+        <Field placeholder="Precio unit. $" value={price} onChange={setPrice} type="number" flex={1} />
+      </Row>
+      <Row>
+        <Select label="Categoría" value={cat} onChange={setCat} options={SHOPPING_CATEGORIES.includes(cat) ? SHOPPING_CATEGORIES : [cat, ...SHOPPING_CATEGORIES]} flex={1} />
+      </Row>
+      <div style={{ fontSize: 13, fontWeight: 700, color: C.blue, margin: "6px 0 10px" }}>
+        Total: {money(p * (q || 1))}
+        <span style={{ fontWeight: 500, color: C.textMuted }}>
+          {" "}
+          ({q || 1} {unit} × {money(p)})
+        </span>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          className="ala-press"
+          onClick={() => {
+            if (name.trim()) onSave({ name: name.trim(), qty: q || 1, unit, price: p, cat });
+          }}
+          style={{ flex: 1, padding: "10px 0", borderRadius: 12, border: "none", background: C.blue, color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+        >
+          Guardar cambios
+        </button>
+        <button
+          className="ala-press"
+          onClick={onCancel}
+          style={{ padding: "10px 16px", borderRadius: 12, border: `1px solid ${C.border}`, background: C.inputBg, color: C.textMuted, fontWeight: 600, fontSize: 14, cursor: "pointer" }}
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Precios
+const AUTO_REFRESH_MS = 2 * 60 * 1000;
+
+function Precios({ data, actions }: Props) {
+  const [query, setQuery] = useState("");
+  const suggestions = [...new Set(data.shopping.map((i) => i.name))].slice(0, 12);
+  return (
+    <div>
+      <FormCard accent={C.blue}>
+        <Row>
+          <Field placeholder="Buscar producto, ej: Leche Colun 1L" value={query} onChange={setQuery} flex={1} />
+        </Row>
+        {suggestions.length > 0 && (
+          <>
+            <div style={{ fontSize: 11.5, color: C.textMuted, margin: "2px 0 6px" }}>De tu lista de compras:</div>
+            <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
+              {suggestions.map((n) => (
+                <button
+                  key={n}
+                  className="ala-press"
+                  onClick={() => {
+                    play("tap");
+                    setQuery(n);
+                  }}
+                  style={{
+                    flexShrink: 0,
+                    padding: "6px 12px",
+                    borderRadius: 999,
+                    border: `1px solid ${query === n ? C.blue : C.border}`,
+                    background: query === n ? C.blue : C.card,
+                    color: query === n ? "#fff" : C.text,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </FormCard>
+      <CameraCapture mode="search" onDetect={setQuery} />
+      {query.trim().length < 3 && (
+        <Empty text="Escribe al menos 3 letras, elige un producto de tu lista, toma una foto o escanea el código de barras para ver sus precios en vivo." />
+      )}
+      <PriceResults
+        query={query}
+        onUsePrice={(name, price) => {
+          vibrate(12);
+          const existing = data.shopping.find((i) => i.name.toLowerCase() === query.trim().toLowerCase());
+          if (existing) void actions.updateShopping(existing.id, { price });
+          else void actions.addShopping(name, 1, "unid", price);
+        }}
+        inList={data.shopping.some((i) => i.name.toLowerCase() === query.trim().toLowerCase())}
+      />
+    </div>
+  );
+}
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
+
+function ago(ts: number, now: number) {
+  const s = Math.max(0, Math.round((now - ts) / 1000));
+  if (s < 10) return "recién";
+  if (s < 60) return `hace ${s} s`;
+  return `hace ${Math.floor(s / 60)} min`;
+}
+
+function PriceResults({ query, onUsePrice, inList }: { query: string; onUsePrice: (name: string, price: number) => void; inList: boolean }) {
+  const [result, setResult] = useState<PriceResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [changed, setChanged] = useState<Record<string, "up" | "down">>({});
+  const prev = useRef<Record<string, number>>({});
+  const now = useNow(5000);
+  const q = query.trim();
+
+  const apply = (r: PriceResult) => {
+    const diff: Record<string, "up" | "down"> = {};
+    for (const x of r.quotes) {
+      const k = `${x.store}|${x.productName}`;
+      const before = prev.current[k];
+      if (before && before !== x.price) diff[k] = x.price > before ? "up" : "down";
+      prev.current[k] = x.price;
+    }
+    setChanged(diff);
+    setResult(r);
+    setFailed(false);
+  };
+
+  const fetchPrices = (force: boolean, background: boolean) => {
+    if (background) setRefreshing(true);
+    else setLoading(true);
+    return buscarPrecios(q, force)
+      .then(apply)
+      .catch(() => {
+        if (!background) {
+          setResult(null);
+          setFailed(true);
+        }
+      })
+      .finally(() => {
+        setLoading(false);
+        setRefreshing(false);
+      });
+  };
+
+  // Búsqueda inicial (con pausa para no consultar en cada letra).
+  useEffect(() => {
+    prev.current = {};
+    setChanged({});
+    if (q.length < 3) {
+      setResult(null);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
+    const t = setTimeout(() => {
+      if (alive) void fetchPrices(false, false);
+    }, 600);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+
+  // Actualización automática mientras la pantalla está visible.
+  useEffect(() => {
+    if (q.length < 3) return;
+    const tick = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) void fetchPrices(false, true);
+    };
+    const t = setInterval(tick, AUTO_REFRESH_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+
+  if (q.length < 3) return null;
+  const quotes = result?.quotes ?? [];
+  const failedStores = result?.failedStores ?? [];
+
+  return (
+    <div className="ala-card" style={{ ...panel, marginTop: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: C.blue }}>Precios en vivo</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: C.textMuted, marginTop: 3 }}>
+            <span className="ala-live" />
+            {loading
+              ? "Consultando supermercados…"
+              : result?.updatedAt
+                ? `Actualizado ${ago(result.updatedAt, now)}${refreshing ? " · actualizando…" : " · se actualiza solo"}`
+                : "Se actualiza solo cada 2 minutos"}
+          </div>
+        </div>
+        <button
+          className="ala-press"
+          disabled={loading || refreshing}
+          onClick={() => {
+            play("tap");
+            void fetchPrices(true, true);
+          }}
+          style={{ border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 10, padding: "6px 10px", fontSize: 11.5, fontWeight: 700, color: C.textMuted, cursor: "pointer", flexShrink: 0 }}
+        >
+          ↻ Actualizar
+        </button>
+      </div>
+      {result?.name && <div style={{ fontSize: 12, color: C.text, marginTop: 8 }}>Producto detectado: <b>{result.name}</b></div>}
+      {loading && <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>Buscando precios de “{q}”…</div>}
+      {!loading && quotes.length === 0 && (
+        <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
+          {result?.error ?? (failed ? "No pudimos consultar los precios ahora. Intenta de nuevo en un momento." : "Sin precios encontrados para este producto.")}
+        </div>
+      )}
+      {!loading &&
+        quotes.map((qt, i) => {
+          const ch = changed[`${qt.store}|${qt.productName}`];
+          return (
+            <div
+              className={ch ? "ala-pop" : undefined}
+              style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }}
+              key={`${qt.store}-${qt.productName}-${i}`}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 14, fontWeight: 800 }}>{qt.store}</span>
+                  {i === 0 && (
+                    <span style={{ fontSize: 10, fontWeight: 800, color: C.green, background: C.greenSoft, borderRadius: 6, padding: "2px 6px" }}>MÁS BARATO</span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: C.textMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{qt.productName}</div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: 15, fontWeight: 800, color: i === 0 ? C.green : C.text }}>{money(qt.price)}</div>
+                {ch && (
+                  <div style={{ fontSize: 10.5, fontWeight: 800, color: ch === "down" ? C.green : C.red }}>{ch === "down" ? "▼ bajó" : "▲ subió"}</div>
+                )}
+              </div>
+              <button
+                className="ala-press"
+                onClick={() => {
+                  play("pop");
+                  onUsePrice(q, qt.price);
+                }}
+                title={inList ? "Usar este precio en tu lista" : "Agregar a la lista de compras"}
+                style={{ border: "none", background: C.blueSoft, color: C.blue, borderRadius: 10, padding: "6px 8px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+              >
+                {inList ? "Usar $" : "+ Lista"}
+              </button>
+              {qt.url && (
+                <a href={qt.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, textDecoration: "none", color: C.textMuted }} title="Ver producto" aria-label={`Ver ${qt.productName} en ${qt.store}`}>
+                  ↗
+                </a>
+              )}
+            </div>
+          );
+        })}
+      {!loading && failedStores.length > 0 && (
+        <div style={{ fontSize: 12, color: C.textMuted, marginTop: 12 }}>
+          Sin respuesta de {failedStores.map((f, i) => (
+            <span key={f.store}>
+              {i > 0 ? ", " : ""}
+              <a href={f.url} target="_blank" rel="noreferrer">
+                {f.store}
+              </a>
+            </span>
+          ))}{" "}
+          · toca para buscar directo en su web.
+        </div>
+      )}
+      <div style={{ fontSize: 11, color: C.textMuted, marginTop: 10 }}>Precios de las tiendas en línea, no de una sucursal específica.</div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Dónde comprar
+function Donde({ data }: { data: AlacenaData }) {
+  const householdId = useHouseholdId();
+  const [comuna, setComuna] = useState<string | null>(null);
+  const [sucursalId, setSucursalId] = useState<string | null>(null);
+  const [excluded, setExcluded] = useState<Record<string, boolean>>({});
+  const [result, setResult] = useState<CompareResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
+  const lastAuto = useRef<string | null>(null);
+
+  useEffect(() => {
+    const p = leerSucursal(householdId);
+    setComuna(p.comuna);
+    setSucursalId(p.sucursalId);
+    setReady(true);
+  }, [householdId]);
+
+  const sucursal = sucursalPorId(sucursalId);
+  useEffect(() => {
+    if (ready) guardarSucursal({ cadena: sucursal?.cadena ?? null, comuna, sucursalId }, householdId);
+  }, [ready, comuna, sucursalId, sucursal, householdId]);
+
+  const shopping = data.shopping;
+  const selected = useMemo(() => shopping.filter((i) => !excluded[i.id] && i.name.trim().length >= 3), [shopping, excluded]);
+  const options = useMemo(() => sucursalesDe(comuna), [comuna]);
+
+  function compare(force: boolean, id: string | null) {
+    const s = sucursalPorId(id);
+    if (selected.length === 0) return;
+    play("tap");
+    vibrate(12);
+    setLoading(true);
+    compararSupermercados({
+      items: selected.map((i) => ({ name: i.name, qty: Number(i.qty) || 1 })),
+      comuna,
+      store: s ? s.cadena : null,
+      sucursal: s ? `${s.nombre} ${s.direccion}` : null,
+      force,
+    })
+      .then(setResult)
+      .catch(() => setResult({ stores: [], items: [], recommended: null, savings: 0, error: "No pudimos comparar ahora. Intenta de nuevo en un momento." }))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    if (!ready || !sucursalId || selected.length === 0) return;
+    if (lastAuto.current !== sucursalId) {
+      lastAuto.current = sucursalId;
+      compare(false, sucursalId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, sucursalId, selected.length]);
+
+  const stores = result?.stores ?? [];
+  const best = result?.recommended ? stores.find((s) => s.store === result.recommended) : undefined;
+  const select = { width: "100%", marginTop: 6 } as const;
+
+  return (
+    <div>
+      <div style={panel}>
+        <div style={sectionLabel}>Ubicación</div>
+        <select
+          className="ala-input"
+          value={comuna ?? ""}
+          onChange={(e) => {
+            setComuna(e.target.value || null);
+            setSucursalId(null);
+            lastAuto.current = null;
+            setResult(null);
+          }}
+          style={select}
+          aria-label="Comuna de Santiago"
+        >
+          <option value="">Elige tu comuna…</option>
+          {COMUNAS.map((c) => (
+            <option value={c} key={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <div style={{ ...sectionLabel, marginTop: 12 }}>Sucursal</div>
+        <select
+          className="ala-input"
+          value={sucursalId ?? ""}
+          onChange={(e) => {
+            setSucursalId(e.target.value || null);
+            if (!e.target.value) setResult(null);
+          }}
+          style={select}
+          disabled={!comuna}
+          aria-label="Sucursal"
+        >
+          <option value="">{comuna ? "Todas las sucursales de la comuna" : "Elige primero la comuna"}</option>
+          {options.map((s) => (
+            <option value={s.id} key={s.id}>
+              {s.nombre} — {s.direccion}
+            </option>
+          ))}
+        </select>
+        {sucursal && (
+          <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 12, background: C.greenSoft, border: `1px solid ${C.green}` }}>
+            <div style={{ fontSize: 14, fontWeight: 800 }}>{sucursal.nombre}</div>
+            <div style={{ fontSize: 12.5, color: C.text, marginTop: 2 }}>
+              {sucursal.direccion} · {sucursal.comuna}
+            </div>
+            <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 4 }}>
+              {loading ? "Cargando precios de esta cadena…" : `Precios de ${sucursal.cadena} en línea`}
+            </div>
+          </div>
+        )}
+        <button
+          className="ala-press"
+          onClick={() => compare(true, sucursalId)}
+          disabled={loading || selected.length === 0}
+          style={{
+            width: "100%",
+            marginTop: 12,
+            border: "none",
+            background: C.green,
+            color: "#fff",
+            borderRadius: 12,
+            padding: "11px 12px",
+            fontSize: 13,
+            fontWeight: 800,
+            cursor: loading || selected.length === 0 ? "default" : "pointer",
+            opacity: loading || selected.length === 0 ? 0.6 : 1,
+          }}
+        >
+          {loading ? "Cargando…" : sucursal ? "↻ Actualizar esta sucursal" : "↻ Comparar supermercados"}
+        </button>
+        <div style={{ fontSize: 11, color: C.textMuted, marginTop: 8 }}>
+          Las direcciones son de referencia y los precios se consultan en las tiendas online de cada cadena.
+        </div>
+      </div>
+
+      <div style={panel}>
+        <div style={sectionLabel}>Lista a comparar ({selected.length})</div>
+        {shopping.length === 0 && (
+          <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
+            Agrega productos en la pestaña Mi lista y vuelve aquí para saber dónde te conviene comprar.
+          </div>
+        )}
+        {shopping.map((i) => {
+          const on = !excluded[i.id];
+          return (
+            <label style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, fontSize: 13.5, cursor: "pointer" }} key={i.id}>
+              <input type="checkbox" checked={on} onChange={() => setExcluded((x) => ({ ...x, [i.id]: on }))} />
+              <span style={{ flex: 1, opacity: on ? 1 : 0.45 }}>
+                {i.name}
+                <span style={{ color: C.textMuted }}>
+                  {" "}
+                  × {i.qty} {i.unit}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+
+      {result && (
+        <>
+          {best && (
+            <div className="ala-card" style={{ ...panel, border: `1px solid ${C.green}`, background: C.greenSoft }}>
+              <div style={{ ...sectionLabel, color: C.green }}>{sucursal ? "Tu sucursal" : "Te conviene ir a"}</div>
+              <div style={{ fontSize: 23, fontWeight: 900, marginTop: 4 }}>{sucursal ? sucursal.nombre : best.store}</div>
+              <div style={{ fontSize: 12.5, color: C.text }}>{sucursal ? sucursal.direccion : (comuna ?? "")}</div>
+              <div style={{ fontSize: 13.5, marginTop: 6, color: C.text }}>
+                Tiene el mejor precio en <b>{best.cheapestCount}</b> de <b>{result.items.filter((i) => i.bestPrice != null).length}</b> productos con
+                precio.
+              </div>
+              <div style={{ fontSize: 13.5, marginTop: 4 }}>
+                Total estimado de la lista: <b>{money(best.totalWithFallback)}</b>
+                {best.found < result.items.length ? " (incluye faltantes al mejor precio)" : ""}
+              </div>
+              {result.savings > 0 && (
+                <div style={{ fontSize: 13.5, marginTop: 4, color: C.green, fontWeight: 800 }}>Ahorras hasta {money(result.savings)} vs la opción más cara.</div>
+              )}
+            </div>
+          )}
+          <div style={panel}>
+            <div style={sectionLabel}>{sucursal ? "Resumen de la cadena" : "Comparación por supermercado"}</div>
+            {stores.length === 0 && (
+              <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>{result.error ?? "No encontramos precios para esta lista."}</div>
+            )}
+            {stores.map((s, i) => (
+              <div
+                style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }}
+                key={s.store}
+              >
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 14.5, fontWeight: 800 }}>{s.store}</div>
+                  <div style={{ fontSize: 12, color: C.textMuted }}>
+                    {s.found} productos · más barato en {s.cheapestCount}
+                  </div>
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: s.store === result.recommended ? C.green : C.text }}>{money(s.totalWithFallback)}</div>
+              </div>
+            ))}
+          </div>
+          {result.items.length > 0 && (
+            <div style={panel}>
+              <div style={sectionLabel}>Detalle por producto</div>
+              {result.items.map((it, i) => (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }} key={`${it.name}-${i}`}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                      {it.name}
+                      <span style={{ color: C.textMuted, fontWeight: 500 }}> × {it.qty}</span>
+                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: C.green, whiteSpace: "nowrap" }}>
+                      {it.bestPrice == null ? "sin precio" : `${money(it.bestPrice)} · ${it.bestStore}`}
+                    </div>
+                  </div>
+                  {it.quotes.length > 1 && (
+                    <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 3 }}>{it.quotes.map((q) => `${q.store} ${money(q.price)}`).join(" · ")}</div>
+                  )}
+                </div>
+              ))}
+              <div style={{ fontSize: 11, color: C.textMuted, marginTop: 12 }}>
+                Precios de las tiendas en línea de cada cadena. Pueden no coincidir con los de tu sucursal.
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

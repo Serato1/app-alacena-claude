@@ -1,340 +1,297 @@
 -- =====================================================================
--- Alacena — esquema de base de datos para Supabase
--- Ejecuta este archivo completo en Supabase → SQL Editor.
--- Es idempotente: puedes volver a ejecutarlo sin perder datos.
+-- Mi Alacena — esquema de base de datos (Supabase / Postgres)
 --
--- Modelo:
---   * Cada usuario tiene su propio hogar privado (se crea solo al registrarse).
---   * Un hogar puede compartirse invitando a otras personas por correo.
---   * Row Level Security: nadie puede leer ni modificar datos de un hogar
---     al que no pertenece.
+-- Refleja las tablas, columnas y funciones que usa la app. Tu proyecto de
+-- Supabase actual YA tiene este esquema: este archivo sirve para crear un
+-- proyecto nuevo desde cero (SQL Editor → pegar → Run) o como referencia.
+-- Es idempotente: se puede ejecutar más de una vez.
+--
+-- Modelo de privacidad:
+--   * Cada persona inicia sesión con su propia cuenta.
+--   * Cada hogar tiene su propia despensa; solo sus integrantes la ven.
+--   * Se entra a un hogar ajeno únicamente con una invitación (código de un
+--     solo uso, ligado a un correo, que vence en 7 días).
+--   * Row Level Security en todas las tablas.
 -- =====================================================================
 
 create extension if not exists pgcrypto;
 
--- ---------------------------------------------------------------------
--- Tablas
--- ---------------------------------------------------------------------
+-- ---------------------------------------------------------------- Hogares
 create table if not exists public.households (
-  id          uuid primary key default gen_random_uuid(),
-  name        text not null default 'Mi hogar' check (char_length(name) between 1 and 80),
-  created_by  uuid references auth.users (id) on delete set null,
-  created_at  timestamptz not null default now()
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (char_length(trim(name)) between 1 and 80),
+  owner_id   uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
 );
 
 create table if not exists public.household_members (
   household_id uuid not null references public.households (id) on delete cascade,
   user_id      uuid not null references auth.users (id) on delete cascade,
-  role         text not null default 'member' check (role in ('owner', 'member')),
-  email        text,
+  display_name text not null default 'Integrante',
   joined_at    timestamptz not null default now(),
   primary key (household_id, user_id)
 );
 create index if not exists household_members_user_idx on public.household_members (user_id);
 
-create table if not exists public.household_invites (
-  household_id uuid not null references public.households (id) on delete cascade,
-  email        text not null,
-  invited_by   uuid references auth.users (id) on delete set null,
-  created_at   timestamptz not null default now(),
-  primary key (household_id, email)
-);
-create index if not exists household_invites_email_idx on public.household_invites (email);
-
-create table if not exists public.items (
+create table if not exists public.household_invitations (
   id           uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households (id) on delete cascade,
-  list         text not null check (list in ('pantry', 'shopping', 'butcher', 'pets', 'wishes')),
-  data         jsonb not null default '{}'::jsonb,
-  created_by   uuid default auth.uid() references auth.users (id) on delete set null,
+  email        text not null,
+  token        uuid not null unique default gen_random_uuid(),
+  invited_by   uuid references auth.users (id) on delete set null,
   created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now()
+  expires_at   timestamptz not null default now() + interval '7 days',
+  used_at      timestamptz,
+  used_by      uuid references auth.users (id) on delete set null
 );
-create index if not exists items_household_idx on public.items (household_id, list);
+create index if not exists household_invitations_household_idx on public.household_invitations (household_id);
+
+-- ---------------------------------------------------------------- Datos del hogar
+create table if not exists public.pantry (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id) on delete cascade,
+  name         text not null check (char_length(name) <= 120),
+  qty          numeric not null default 0 check (qty >= 0),
+  unit         text not null default 'unid',
+  cat          text not null default 'Otros',
+  added_by     text,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.shopping (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id) on delete cascade,
+  name         text not null check (char_length(name) <= 120),
+  qty          numeric not null default 1 check (qty >= 0),
+  unit         text not null default 'unid',
+  price        numeric not null default 0 check (price >= 0),
+  unit_price   numeric not null default 0 check (unit_price >= 0),
+  cat          text not null default 'Otros',
+  added_by     text,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.butcher (
+  id                uuid primary key default gen_random_uuid(),
+  household_id      uuid not null references public.households (id) on delete cascade,
+  name              text not null check (char_length(name) <= 120),
+  corte             text not null default 'Otro',
+  total_grams       numeric not null check (total_grams > 0),
+  grams_per_portion numeric not null check (grams_per_portion > 0),
+  remaining_grams   numeric not null check (remaining_grams >= 0),
+  date              date not null default current_date,
+  added_by          text,
+  created_at        timestamptz not null default now()
+);
+
+create table if not exists public.wishlist (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id) on delete cascade,
+  name         text not null check (char_length(name) <= 120),
+  store        text not null default '',
+  price        numeric not null default 0 check (price >= 0),
+  link         text not null default '',
+  done         boolean not null default false,
+  added_by     text,
+  created_at   timestamptz not null default now()
+);
+
+create table if not exists public.pets (
+  id              uuid primary key default gen_random_uuid(),
+  household_id    uuid not null references public.households (id) on delete cascade,
+  name            text not null check (char_length(name) <= 80),
+  kind            text not null default 'Perro',
+  food_name       text not null default '',
+  total_grams     numeric not null check (total_grams >= 0),
+  daily_grams     numeric not null check (daily_grams > 0),
+  remaining_grams numeric not null check (remaining_grams >= 0),
+  date            date not null default current_date,
+  auto_daily      boolean not null default false,
+  last_auto_date  date not null default current_date,
+  added_by        text,
+  created_at      timestamptz not null default now()
+);
 
 create table if not exists public.activity (
   id           uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households (id) on delete cascade,
-  user_id      uuid default auth.uid() references auth.users (id) on delete set null,
-  user_email   text,
-  message      text not null check (char_length(message) <= 300),
+  who          text not null,
+  avatar       text,
+  action       text not null,
+  text         text not null check (char_length(text) <= 300),
   created_at   timestamptz not null default now()
 );
-create index if not exists activity_household_idx on public.activity (household_id, created_at desc);
 
--- ---------------------------------------------------------------------
--- Funciones auxiliares
--- ---------------------------------------------------------------------
-
--- ¿El usuario actual pertenece al hogar? (security definer evita recursión en RLS)
-create or replace function public.is_member(hid uuid)
-returns boolean
-language sql stable security definer set search_path = public
-as $$
-  select exists (
-    select 1 from public.household_members
-    where household_id = hid and user_id = auth.uid()
-  );
-$$;
-
-create or replace function public.is_owner(hid uuid)
-returns boolean
-language sql stable security definer set search_path = public
-as $$
-  select exists (
-    select 1 from public.household_members
-    where household_id = hid and user_id = auth.uid() and role = 'owner'
-  );
-$$;
-
--- Mantiene updated_at y evita que se mueva un ítem a otro hogar.
-create or replace function public.items_touch()
-returns trigger
-language plpgsql
-as $$
-begin
-  new.updated_at := now();
-  if tg_op = 'UPDATE' then
-    new.household_id := old.household_id;
-    new.created_by := old.created_by;
-    new.created_at := old.created_at;
-  end if;
-  return new;
-end;
-$$;
-
-drop trigger if exists items_touch on public.items;
-create trigger items_touch before insert or update on public.items
-  for each row execute function public.items_touch();
-
--- Crea un hogar privado para el usuario y lo une a las invitaciones pendientes.
-create or replace function public.setup_user(uid uuid, uemail text)
-returns void
-language plpgsql security definer set search_path = public
-as $$
-declare
-  hid uuid;
-begin
-  if not exists (select 1 from public.household_members where user_id = uid and role = 'owner') then
-    insert into public.households (name, created_by) values ('Mi hogar', uid) returning id into hid;
-    insert into public.household_members (household_id, user_id, role, email)
-      values (hid, uid, 'owner', lower(uemail));
-  end if;
-
-  insert into public.household_members (household_id, user_id, role, email)
-    select i.household_id, uid, 'member', lower(uemail)
-    from public.household_invites i
-    where i.email = lower(uemail)
-  on conflict do nothing;
-
-  delete from public.household_invites where email = lower(uemail);
-end;
-$$;
-revoke all on function public.setup_user(uuid, text) from public, anon, authenticated;
-
--- Trigger: al registrarse un usuario nuevo.
-create or replace function public.handle_new_user()
-returns trigger
-language plpgsql security definer set search_path = public
-as $$
-begin
-  perform public.setup_user(new.id, coalesce(new.email, ''));
-  return new;
-end;
-$$;
-
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created after insert on auth.users
-  for each row execute function public.handle_new_user();
-
--- ---------------------------------------------------------------------
--- RPC (llamadas desde la app)
--- ---------------------------------------------------------------------
-
--- Garantiza que el usuario actual tenga su hogar (útil para cuentas creadas
--- antes de instalar este esquema) y acepta invitaciones pendientes.
-create or replace function public.ensure_household()
-returns void
-language plpgsql security definer set search_path = public
-as $$
-declare
-  uemail text;
-begin
-  if auth.uid() is null then
-    raise exception 'No autenticado';
-  end if;
-  select email into uemail from auth.users where id = auth.uid();
-  perform public.setup_user(auth.uid(), coalesce(uemail, ''));
-end;
-$$;
-grant execute on function public.ensure_household() to authenticated;
-
--- Invita a alguien por correo. Si ya tiene cuenta queda agregado al instante;
--- si no, quedará agregado cuando se registre con ese correo.
-create or replace function public.invite_member(hid uuid, member_email text)
-returns text
-language plpgsql security definer set search_path = public
-as $$
-declare
-  target uuid;
-  clean_email text := lower(trim(member_email));
-begin
-  if not public.is_member(hid) then
-    raise exception 'No perteneces a este hogar';
-  end if;
-  if clean_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
-    raise exception 'Correo inválido';
-  end if;
-
-  select id into target from auth.users where lower(email) = clean_email limit 1;
-
-  if target is not null then
-    insert into public.household_members (household_id, user_id, role, email)
-      values (hid, target, 'member', clean_email)
-    on conflict do nothing;
-    return 'added';
-  end if;
-
-  insert into public.household_invites (household_id, email, invited_by)
-    values (hid, clean_email, auth.uid())
-  on conflict do nothing;
-  return 'invited';
-end;
-$$;
-grant execute on function public.invite_member(uuid, text) to authenticated;
-
--- Crea un hogar adicional (por ejemplo, la casa de la playa).
-create or replace function public.create_household(household_name text)
-returns uuid
-language plpgsql security definer set search_path = public
-as $$
-declare
-  hid uuid;
-  uemail text;
-begin
-  if auth.uid() is null then
-    raise exception 'No autenticado';
-  end if;
-  select email into uemail from auth.users where id = auth.uid();
-  insert into public.households (name, created_by)
-    values (coalesce(nullif(trim(household_name), ''), 'Mi hogar'), auth.uid())
-    returning id into hid;
-  insert into public.household_members (household_id, user_id, role, email)
-    values (hid, auth.uid(), 'owner', lower(uemail));
-  return hid;
-end;
-$$;
-grant execute on function public.create_household(text) to authenticated;
-
--- Suma/resta de forma atómica a un campo numérico de un ítem (sin pisar
--- cambios hechos desde otro dispositivo). Respeta RLS (security invoker).
-create or replace function public.adjust_number(item_id uuid, field text, delta numeric, min_value numeric default 0)
-returns jsonb
-language sql security invoker set search_path = public
-as $$
-  update public.items
-     set data = jsonb_set(
-           data, array[field],
-           to_jsonb(greatest(min_value, coalesce((data ->> field)::numeric, 0) + delta))
-         )
-   where id = item_id
-  returning data;
-$$;
-grant execute on function public.adjust_number(uuid, text, numeric, numeric) to authenticated;
-
--- ---------------------------------------------------------------------
--- Row Level Security
--- ---------------------------------------------------------------------
-alter table public.households        enable row level security;
-alter table public.household_members enable row level security;
-alter table public.household_invites enable row level security;
-alter table public.items             enable row level security;
-alter table public.activity          enable row level security;
-
-drop policy if exists "households_select" on public.households;
-create policy "households_select" on public.households
-  for select to authenticated using (public.is_member(id));
-
-drop policy if exists "households_update" on public.households;
-create policy "households_update" on public.households
-  for update to authenticated using (public.is_member(id)) with check (public.is_member(id));
-
-drop policy if exists "households_delete" on public.households;
-create policy "households_delete" on public.households
-  for delete to authenticated using (public.is_owner(id));
-
-drop policy if exists "members_select" on public.household_members;
-create policy "members_select" on public.household_members
-  for select to authenticated using (public.is_member(household_id));
-
--- Puedes salir de un hogar (excepto del tuyo propio) o, si eres dueño, quitar a otros.
-drop policy if exists "members_delete" on public.household_members;
-create policy "members_delete" on public.household_members
-  for delete to authenticated using (
-    (user_id = auth.uid() and role <> 'owner')
-    or (public.is_owner(household_id) and user_id <> auth.uid())
-  );
-
-drop policy if exists "invites_select" on public.household_invites;
-create policy "invites_select" on public.household_invites
-  for select to authenticated using (public.is_member(household_id));
-
-drop policy if exists "invites_delete" on public.household_invites;
-create policy "invites_delete" on public.household_invites
-  for delete to authenticated using (public.is_member(household_id));
-
-drop policy if exists "items_all" on public.items;
-create policy "items_all" on public.items
-  for all to authenticated
-  using (public.is_member(household_id))
-  with check (public.is_member(household_id));
-
-drop policy if exists "activity_select" on public.activity;
-create policy "activity_select" on public.activity
-  for select to authenticated using (public.is_member(household_id));
-
-drop policy if exists "activity_insert" on public.activity;
-create policy "activity_insert" on public.activity
-  for insert to authenticated with check (public.is_member(household_id) and user_id = auth.uid());
-
--- Permisos de tabla (RLS decide qué filas).
-grant select, update, delete on public.households to authenticated;
-grant select, delete on public.household_members to authenticated;
-grant select, delete on public.household_invites to authenticated;
-grant select, insert, update, delete on public.items to authenticated;
-grant select, insert on public.activity to authenticated;
-revoke all on public.households, public.household_members, public.household_invites,
-              public.items, public.activity from anon;
-
--- ---------------------------------------------------------------------
--- Realtime (sincronización en vivo entre dispositivos)
--- ---------------------------------------------------------------------
 do $$
+declare t text;
+begin
+  foreach t in array array['pantry','shopping','butcher','wishlist','pets','activity'] loop
+    execute format('create index if not exists %I on public.%I (household_id, created_at)', t || '_household_idx', t);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------- Funciones auxiliares
+create or replace function public.is_household_member(target uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.household_members where household_id = target and user_id = auth.uid());
+$$;
+
+create or replace function public.is_household_owner(target uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.households where id = target and owner_id = auth.uid());
+$$;
+
+create or replace function public.current_display_name()
+returns text language sql stable security definer set search_path = public, auth as $$
+  select coalesce(
+    nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(trim(u.raw_user_meta_data ->> 'name'), ''),
+    split_part(u.email, '@', 1),
+    'Integrante'
+  )
+  from auth.users u where u.id = auth.uid();
+$$;
+
+-- ---------------------------------------------------------------- RPC usadas por la app
+-- Crea un hogar y deja a quien lo crea como administrador.
+create or replace function public.create_household(household_name text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare hid uuid;
+begin
+  if auth.uid() is null then raise exception 'Debes iniciar sesión.'; end if;
+  if household_name is null or char_length(trim(household_name)) not between 1 and 80 then
+    raise exception 'El nombre del hogar debe tener entre 1 y 80 caracteres.';
+  end if;
+  insert into public.households (name, owner_id) values (trim(household_name), auth.uid()) returning id into hid;
+  insert into public.household_members (household_id, user_id, display_name)
+    values (hid, auth.uid(), coalesce(public.current_display_name(), 'Integrante'));
+  return hid;
+end $$;
+
+-- Genera una invitación (solo el administrador). Devuelve el código a compartir.
+create or replace function public.invite_household_member(target uuid, invited_email text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare clean text := lower(trim(invited_email)); tok uuid;
+begin
+  if not public.is_household_owner(target) then raise exception 'Solo quien administra el hogar puede invitar.'; end if;
+  if clean !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Escribe un correo válido.'; end if;
+  if exists (
+    select 1 from public.household_members m join auth.users u on u.id = m.user_id
+    where m.household_id = target and lower(u.email) = clean
+  ) then raise exception 'Esa persona ya es integrante del hogar.'; end if;
+  -- Anula invitaciones pendientes anteriores para ese correo.
+  update public.household_invitations set expires_at = now()
+    where household_id = target and lower(email) = clean and used_at is null and expires_at > now();
+  insert into public.household_invitations (household_id, email, invited_by)
+    values (target, clean, auth.uid()) returning token into tok;
+  return tok;
+end $$;
+
+-- Acepta una invitación con el código. Debe usarse con la cuenta del correo invitado.
+create or replace function public.accept_household_invitation(invitation_token uuid)
+returns uuid language plpgsql security definer set search_path = public, auth as $$
+declare inv public.household_invitations; my_email text;
+begin
+  if auth.uid() is null then raise exception 'Debes iniciar sesión.'; end if;
+  select lower(email) into my_email from auth.users where id = auth.uid();
+  select * into inv from public.household_invitations where token = invitation_token for update;
+  if not found then raise exception 'El código de invitación no existe.'; end if;
+  if inv.used_at is not null then raise exception 'Esta invitación ya fue usada.'; end if;
+  if inv.expires_at <= now() then raise exception 'Esta invitación venció. Pide una nueva.'; end if;
+  if lower(inv.email) <> my_email then
+    raise exception 'Esta invitación es para otro correo. Inicia sesión con %.', inv.email;
+  end if;
+  insert into public.household_members (household_id, user_id, display_name)
+    values (inv.household_id, auth.uid(), coalesce(public.current_display_name(), 'Integrante'))
+    on conflict (household_id, user_id) do nothing;
+  update public.household_invitations set used_at = now(), used_by = auth.uid() where id = inv.id;
+  return inv.household_id;
+end $$;
+
+-- Cancela una invitación pendiente (solo el administrador).
+create or replace function public.revoke_household_invitation(invitation_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare hid uuid;
+begin
+  select household_id into hid from public.household_invitations where id = invitation_id;
+  if hid is null or not public.is_household_owner(hid) then raise exception 'No puedes cancelar esta invitación.'; end if;
+  update public.household_invitations set expires_at = now() where id = invitation_id and used_at is null;
+end $$;
+
+-- Quita el acceso de un integrante (solo el administrador, nunca a sí mismo).
+create or replace function public.remove_household_member(target uuid, member_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_household_owner(target) then raise exception 'Solo quien administra el hogar puede quitar accesos.'; end if;
+  if member_id = auth.uid() then raise exception 'No puedes quitarte a ti mismo el acceso.'; end if;
+  delete from public.household_members where household_id = target and user_id = member_id;
+end $$;
+
+revoke all on function public.create_household(text), public.invite_household_member(uuid, text),
+  public.accept_household_invitation(uuid), public.revoke_household_invitation(uuid),
+  public.remove_household_member(uuid, uuid) from public, anon;
+grant execute on function public.create_household(text), public.invite_household_member(uuid, text),
+  public.accept_household_invitation(uuid), public.revoke_household_invitation(uuid),
+  public.remove_household_member(uuid, uuid) to authenticated;
+
+-- ---------------------------------------------------------------- Row Level Security
+alter table public.households            enable row level security;
+alter table public.household_members     enable row level security;
+alter table public.household_invitations enable row level security;
+alter table public.pantry                enable row level security;
+alter table public.shopping              enable row level security;
+alter table public.butcher               enable row level security;
+alter table public.wishlist              enable row level security;
+alter table public.pets                  enable row level security;
+alter table public.activity              enable row level security;
+
+drop policy if exists households_select on public.households;
+create policy households_select on public.households for select to authenticated using (public.is_household_member(id));
+drop policy if exists households_update on public.households;
+create policy households_update on public.households for update to authenticated
+  using (public.is_household_owner(id)) with check (owner_id = auth.uid());
+drop policy if exists households_delete on public.households;
+create policy households_delete on public.households for delete to authenticated using (public.is_household_owner(id));
+
+drop policy if exists members_select on public.household_members;
+create policy members_select on public.household_members for select to authenticated using (public.is_household_member(household_id));
+
+drop policy if exists invitations_select on public.household_invitations;
+create policy invitations_select on public.household_invitations for select to authenticated using (public.is_household_owner(household_id));
+
+do $$
+declare t text;
+begin
+  foreach t in array array['pantry','shopping','butcher','wishlist','pets'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_member_all', t);
+    execute format(
+      'create policy %I on public.%I for all to authenticated using (public.is_household_member(household_id)) with check (public.is_household_member(household_id))',
+      t || '_member_all', t);
+  end loop;
+end $$;
+
+drop policy if exists activity_select on public.activity;
+create policy activity_select on public.activity for select to authenticated using (public.is_household_member(household_id));
+drop policy if exists activity_insert on public.activity;
+create policy activity_insert on public.activity for insert to authenticated with check (public.is_household_member(household_id));
+
+grant select, update, delete on public.households to authenticated;
+grant select on public.household_members, public.household_invitations to authenticated;
+grant select, insert, update, delete on public.pantry, public.shopping, public.butcher, public.wishlist, public.pets to authenticated;
+grant select, insert on public.activity to authenticated;
+revoke all on public.households, public.household_members, public.household_invitations, public.pantry,
+  public.shopping, public.butcher, public.wishlist, public.pets, public.activity from anon;
+
+-- ---------------------------------------------------------------- Tiempo real
+do $$
+declare t text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    begin
-      alter publication supabase_realtime add table public.items;
-    exception when duplicate_object then null;
-    end;
-    begin
-      alter publication supabase_realtime add table public.activity;
-    exception when duplicate_object then null;
-    end;
-    begin
-      alter publication supabase_realtime add table public.household_members;
-    exception when duplicate_object then null;
-    end;
+    foreach t in array array['pantry','shopping','butcher','wishlist','pets','activity'] loop
+      begin
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      exception when duplicate_object then null;
+      end;
+    end loop;
   end if;
-end;
-$$;
-
--- Crea hogares para usuarios que ya existían antes de instalar el esquema.
-do $$
-declare
-  u record;
-begin
-  for u in select id, email from auth.users loop
-    perform public.setup_user(u.id, coalesce(u.email, ''));
-  end loop;
-end;
-$$;
+end $$;
