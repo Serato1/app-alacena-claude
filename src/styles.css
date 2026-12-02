@@ -894,3 +894,33 @@ a {
     animation: none !important;
   }
 }
+
+.ala-back-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid #e4e8e6;
+  background: #f8faf9;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f1a17;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ala-signout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e4e8e6;
+  background: #fff;
+  color: #be123c;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ha-shell .ala-topbar {
+  margin-bottom: 0;
+}

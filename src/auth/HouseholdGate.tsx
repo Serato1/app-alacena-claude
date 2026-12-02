@@ -189,42 +189,23 @@ export function HouseholdGate({ session, children }: { session: Session; childre
 
   return (
     <div className="ha-shell">
-      <header className="ha-toolbar">
-        <div className="ha-brand">
-          <Logo size={30} />
-          <span>Mi Alacena</span>
+      <header className="ala-topbar">
+        <div className="ala-topbar-inner">
+          {active ? (
+            <button className="ala-back-btn" onClick={() => setManaging(false)} aria-label={`Volver a ${active.name}`}>
+              ←
+            </button>
+          ) : (
+            <Logo size={34} />
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="ala-home-label">Mi Alacena</div>
+            <div className="ala-home-name">Hogares e invitaciones</div>
+          </div>
+          <button className="ala-signout-btn" disabled={busy} onClick={signOut}>
+            <LogOut size={16} /> Salir
+          </button>
         </div>
-        {households.length > 0 && (
-          <label className="ha-home-select">
-            <span className="ha-sr-only">Hogar activo</span>
-            <select
-              disabled={busy}
-              value={activeId}
-              onChange={(e) => {
-                setActiveId(e.target.value);
-                setError("");
-              }}
-            >
-              {households.map((h) => (
-                <option value={h.id} key={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <button className="ha-small" disabled={busy} aria-expanded={managing} onClick={() => setManaging(!managing)}>
-          <Users size={18} /> Hogares
-        </button>
-        <button
-          className="ha-small"
-          disabled={busy}
-          aria-label="Cerrar sesión"
-          title="Cerrar sesión"
-          onClick={signOut}
-        >
-          <LogOut size={18} />
-        </button>
       </header>
 
       {error && (
@@ -241,11 +222,30 @@ export function HouseholdGate({ session, children }: { session: Session; childre
           <span className="ha-eyebrow">TU CUENTA · {session.user.email}</span>
           <h1>{active ? "Tus hogares" : "Dale un lugar a tu hogar"}</h1>
           <p>Crea tu casa o acepta una invitación. Cada hogar tiene su propia despensa y lista de compras.</p>
-          {active && (
-            <button className="ha-button" onClick={() => setManaging(false)}>
-              Volver a {active.name}
-              <ArrowRight size={18} />
-            </button>
+          {households.length > 0 && (
+            <div className="ala-menu-group" style={{ marginTop: 8 }}>
+              {households.map((h) => (
+                <button
+                  key={h.id}
+                  className="ala-menu-row"
+                  onClick={() => {
+                    setActiveId(h.id);
+                    setError("");
+                    setManaging(false);
+                  }}
+                >
+                  <span className="ala-menu-icon">🏠</span>
+                  <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+                    <span style={{ display: "block", fontWeight: 800, fontSize: 15 }}>{h.name}</span>
+                    <span style={{ display: "block", fontSize: 12.5, color: "#64706c" }}>
+                      {h.id === activeId ? "Hogar actual · toca para volver" : "Toca para entrar"}
+                      {h.owner_id === session.user.id ? " · Administras este hogar" : ""}
+                    </span>
+                  </span>
+                  <ArrowRight size={18} color="#0f766e" />
+                </button>
+              ))}
+            </div>
           )}
           <div className="ha-grid">
             <section className="ha-panel">
