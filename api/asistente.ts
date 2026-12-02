@@ -1,5 +1,6 @@
 import { askAssistant, providerAvailable, type AssistantInput } from "../server/assistant.js";
 import { json, readJson } from "../server/stores.js";
+import { guard } from "../server/auth.js";
 
 // GET  /api/asistente → { ai: boolean }  (¿hay IA configurada?)
 // POST /api/asistente { messages, context, now, audio? } → { reply, transcript?, actions }
@@ -8,6 +9,8 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const allowed = await guard(req, "asistente", 15, 300);
+  if (typeof allowed !== "string") return allowed;
   if (!providerAvailable()) return json({ error: "sin_ia" }, 501);
   const body = await readJson<Partial<AssistantInput>>(req, 6_000_000);
   const messages = Array.isArray(body?.messages)

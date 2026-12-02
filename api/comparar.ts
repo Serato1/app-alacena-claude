@@ -1,9 +1,12 @@
 import { STORES, json, readJson, relevance, searchAll, storeSearchUrl, type StoreName } from "../server/stores.js";
+import { guard } from "../server/auth.js";
 
 type Body = { items?: Array<{ name?: unknown; qty?: unknown }>; store?: unknown; force?: unknown };
 
 // POST /api/comparar  { items: [{name, qty}], store?: "Jumbo" | ..., force?: boolean }
 export async function POST(req: Request): Promise<Response> {
+  const allowed = await guard(req, "comparar", 6, 200);
+  if (typeof allowed !== "string") return allowed;
   const body = await readJson<Body>(req, 20_000);
   const items = (body?.items ?? [])
     .map((i) => ({ name: typeof i.name === "string" ? i.name.trim().slice(0, 120) : "", qty: Math.max(0.01, Math.min(999, Number(i.qty) || 1)) }))

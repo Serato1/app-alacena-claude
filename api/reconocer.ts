@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { json, readJson } from "../server/stores.js";
+import { guard } from "../server/auth.js";
 
 // POST /api/reconocer  { imageDataUrl: "data:image/jpeg;base64,..." } -> { name?, barcode?, error? }
 // Usa ANTHROPIC_API_KEY: en Netlify la inyecta AI Gateway automáticamente; en Vercel se agrega a mano.
@@ -14,6 +15,8 @@ const SCHEMA = {
 } as const;
 
 export async function POST(req: Request): Promise<Response> {
+  const allowed = await guard(req, "reconocer", 10, 200);
+  if (typeof allowed !== "string") return allowed;
   if (!process.env.ANTHROPIC_API_KEY) {
     return json({ error: "El reconocimiento por foto no está configurado. Escanea el código de barras o escribe el nombre." });
   }

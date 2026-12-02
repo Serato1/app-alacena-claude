@@ -1,4 +1,12 @@
 // Llamadas a las funciones del servidor (/api/*) y a Open Food Facts.
+import { supabase } from "./supabase";
+
+/** Cabeceras con la sesión del usuario: el servidor solo atiende a usuarios con sesión iniciada. */
+export async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export type Quote = { store: string; productName: string; price: number; url?: string };
 export type FailedStore = { store: string; url: string; reason?: string };
@@ -27,7 +35,7 @@ export type RecognizeResult = { name?: string; barcode?: string; error?: string 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify(body),
   });
   const text = await res.text();

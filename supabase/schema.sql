@@ -295,3 +295,62 @@ begin
     end loop;
   end if;
 end $$;
+
+-- ---------------------------------------------------------------- Recordatorios
+create table if not exists public.reminders (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households (id) on delete cascade,
+  text         text not null check (char_length(text) between 1 and 300),
+  due_at       timestamptz,
+  done         boolean not null default false,
+  added_by     text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists reminders_household_idx on public.reminders (household_id, created_at);
+alter table public.reminders enable row level security;
+drop policy if exists household_access on public.reminders;
+create policy household_access on public.reminders for all to authenticated
+  using (public.is_household_member(household_id)) with check (public.is_household_member(household_id));
+grant select, insert, update, delete on public.reminders to authenticated;
+revoke all on public.reminders from anon;
+
+-- ---------------------------------------------------------------- Caché de precios (barrido cada 10 min)
+-- La tabla price_quotes guarda precios públicos de las tiendas. Solo la función del servidor
+-- escribe, usando un token secreto (PRICE_SWEEP_TOKEN en Netlify) cuyo hash vive en scraper_config.
+create table if not exists public.price_quotes (
+  id           uuid primary key default gen_random_uuid(),
+  query        text not null,
+  store        text not null,
+  product_name text,
+  price        numeric not null default 0,
+  url          text,
+  scraped_at   timestamptz not null default now(),
+  created_at   timestamptz not null default now()
+);
+create index if not exists price_quotes_query_idx on public.price_quotes (query, scraped_at desc);
+alter table public.price_quotes enable row level security;
+drop policy if exists price_quotes_read on public.price_quotes;
+create policy price_quotes_read on public.price_quotes for select to anon, authenticated using (true);
+grant select on public.price_quotes to anon, authenticated;
+
+create table if not exists public.scraper_config (
+  id int primary key default 1 check (id = 1),
+  token_hash text not null -- sha256 hex del token; se inserta aparte, nunca en el repositorio
+);
+alter table public.scraper_config enable row level security;
+revoke all on public.scraper_config from anon, authenticated;
+-- Las funciones get_watched_queries y save_price_quotes (security definer, validan el token)
+-- están en la migración "price_sweep" del proyecto; solo el rol anon (servidor) puede ejecutarlas.
+
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['reminders','price_quotes'] loop
+      begin
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      exception when duplicate_object then null;
+      end;
+    end loop;
+  end if;
+end $$;

@@ -3,7 +3,7 @@ import { C, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
 import { buildContext, describeAction, localNowISO, runActions, type AIAction } from "../lib/aiActions";
-import { buscarPrecios } from "../lib/api";
+import { authHeaders, buscarPrecios } from "../lib/api";
 import { play, vibrate } from "../lib/sound";
 
 type Msg = { from: "user" | "bot"; text: string; chips?: string[] };
@@ -82,7 +82,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
     try {
       res = await fetch("/api/asistente", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(await authHeaders()) },
         body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio }),
       });
     } catch {
