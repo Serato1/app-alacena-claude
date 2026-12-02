@@ -11,9 +11,11 @@ import { Despensa } from "./tabs/Despensa";
 import { Donde, Lista, Precios } from "./tabs/Compras";
 import { Actividad, Deseos, Mascotas } from "./tabs/Hogar";
 import { Assistant } from "./Assistant";
+import { Gastos } from "./Extras";
+import { NotifyButton, ThemeRow } from "./Settings";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
-type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia";
+type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -181,6 +183,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <Actividad data={data} />
       </Page>
     );
+  else if (more === "gastos")
+    content = (
+      <Page title="Gastos del mes" subtitle="Lo que compraron, sumado por mes y categoría." onBack={() => setMore(null)}>
+        <Gastos data={data} actions={actions} />
+      </Page>
+    );
   else if (more === "ia")
     content = (
       <Page title="Asistente con IA" subtitle="Gratis con una clave de Google Gemini (sin tarjeta)." onBack={() => setMore(null)}>
@@ -211,6 +219,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={active ? `Hogar: ${active.name}` : undefined}>
         <MenuGroup>
+          <MenuItem icon="💰" title="Gastos del mes" desc="Cuánto gastan y en qué" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
           <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
           <MenuItem icon="📋" title="Actividad del hogar" desc="Últimos movimientos" onClick={() => setMore("actividad")} />
@@ -218,6 +227,8 @@ export function MainApp({ householdId, session }: { householdId: string; session
         </MenuGroup>
         <MenuGroup>
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
+          <NotifyButton />
+          <ThemeRow />
           <MenuItem icon={profile?.avatar ?? "🙂"} title="Mi perfil" desc={`${profile?.name ?? ""} · ${ui.email}`} onClick={() => setEditingProfile(true)} />
           <MenuItem
             icon={soundOn ? "🔊" : "🔇"}

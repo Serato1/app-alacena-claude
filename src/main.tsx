@@ -1,6 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import "./theme.css";
+import { applyTheme, loadTheme } from "./lib/theme";
+
+applyTheme(loadTheme());
 import { AuthGate } from "./auth/AuthGate";
 import { MainApp } from "./app/MainApp";
 import { Privacidad, Terminos } from "./pages/Legal";

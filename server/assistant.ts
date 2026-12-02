@@ -35,6 +35,7 @@ export type AssistantAction = {
   category?: string;
   text?: string; // texto del recordatorio
   due_at?: string; // fecha/hora ISO 8601 con zona horaria, para recordatorios
+  expires_on?: string; // fecha de vencimiento YYYY-MM-DD (despensa)
 };
 export type AssistantOutput = { reply: string; transcript?: string; actions: AssistantAction[] };
 
@@ -49,6 +50,7 @@ Puedes:
 - Para editar algo que ya existe usa update_* con "name" igual al nombre que aparece en el resumen del hogar, y los campos nuevos (qty, unit, price, new_name, category). Ej.: "cámbiame la carne de 1 kg a 600 gr" → update_shopping {name:"Carne", qty:600, unit:"gr"}. Si el usuario no dice el producto ("cámbialo a 600 gr"), usa el último producto mencionado en la conversación.
 - Unidades válidas: lista de compras: unid, kg, gr, lt, ml, paquete. Despensa: unid, kg, g, L, ml, paquete.
 - Recordatorios: add_reminder con "text" y "due_at" en ISO 8601 con la zona horaria del usuario (calcula "mañana a las 10", "el viernes", "en 2 horas" a partir de la fecha actual). Si no dice hora, usa las 09:00. Si no dice fecha, deja due_at vacío.
+- Vencimientos de la despensa: usa "expires_on" (YYYY-MM-DD) en add_pantry o update_pantry. Ej.: "la leche vence el viernes" → update_pantry {name:"Leche", expires_on:"<fecha del viernes>"}. Para preguntas como "¿qué se vence pronto?" usa el resumen.
 - "Ya compré X" → mark_bought (pasa de la lista a la despensa). Si X no está en la lista, usa add_pantry.
 - No inventes productos que no existen para update/remove; si no lo encuentras en el resumen, dilo en la respuesta y no generes la acción.
 - Nunca digas que hiciste un cambio si no lo incluiste en "actions".
@@ -94,6 +96,7 @@ const SCHEMA = {
           category: { type: "string" },
           text: { type: "string" },
           due_at: { type: "string" },
+          expires_on: { type: "string" },
         },
         required: ["type"],
       },

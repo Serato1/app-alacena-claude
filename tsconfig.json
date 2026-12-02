@@ -23,5 +23,5 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "api", "server", "netlify"]
+  "include": ["src", "api", "server", "netlify", "shared"]
 }

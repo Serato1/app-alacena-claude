@@ -50,27 +50,28 @@ export const AVATARS = ["🙂", "👩", "👨", "👵", "👴", "🧑‍🍳", "
 export const PROFILE_KEY = "alacena-my-profile-v1";
 
 export const C = {
-  bg: "#F4F6F5",
-  card: "#FFFFFF",
-  border: "#E4E8E6",
-  text: "#0F1A17",
-  textMuted: "#64706C",
-  header: "#0B3B33",
-  headerText: "#F0FDF9",
-  headerSub: "#9DD9C7",
-  green: "#0F766E",
-  greenSoft: "#E6F6F3",
-  blue: "#0369A1",
-  blueSoft: "#E8F2F9",
-  clay: "#C2410C",
-  claySoft: "#FDF0E8",
-  gold: "#B45309",
-  goldSoft: "#FBF2E3",
-  red: "#BE123C",
-  redSoft: "#FDECF0",
-  inputBg: "#F8FAF9",
+  bg: "var(--c-bg)",
+  card: "var(--c-card)",
+  border: "var(--c-border)",
+  text: "var(--c-text)",
+  textMuted: "var(--c-textMuted)",
+  header: "var(--c-header)",
+  headerText: "var(--c-headerText)",
+  headerSub: "var(--c-headerSub)",
+  green: "var(--c-green)",
+  greenSoft: "var(--c-greenSoft)",
+  blue: "var(--c-blue)",
+  blueSoft: "var(--c-blueSoft)",
+  clay: "var(--c-clay)",
+  claySoft: "var(--c-claySoft)",
+  gold: "var(--c-gold)",
+  goldSoft: "var(--c-goldSoft)",
+  red: "var(--c-red)",
+  redSoft: "var(--c-redSoft)",
+  inputBg: "var(--c-inputBg)",
+  segBg: "var(--c-segBg)",
 };
-export const SHADOW = "0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05)";
+export const SHADOW = "var(--shadow)";
 
 export const CATEGORY_COLORS: Record<string, string> = {
   Carne: C.clay,
@@ -178,7 +179,7 @@ export function errorMessage(e: unknown): string {
 // ---------- Tipos de datos ----------
 export type Profile = { name: string; avatar: string };
 
-export type PantryItem = { id: string; name: string; qty: number; unit: string; cat: string; addedBy: string | null };
+export type PantryItem = { id: string; name: string; qty: number; unit: string; cat: string; addedBy: string | null; expiresOn: string | null };
 export type ShoppingItem = {
   id: string;
   name: string;
@@ -228,6 +229,7 @@ export type ActivityItem = {
   text: string;
   time: number;
 };
+export type Purchase = { id: string; name: string; qty: number; unit: string; price: number; total: number; cat: string; boughtBy: string | null; boughtAt: number };
 export type Reminder = { id: string; text: string; dueAt: number | null; done: boolean; addedBy: string | null; createdAt: number };
 export type AlacenaData = {
   pantry: PantryItem[];
@@ -237,8 +239,28 @@ export type AlacenaData = {
   pets: PetItem[];
   activity: ActivityItem[];
   reminders: Reminder[];
+  purchases: Purchase[];
 };
-export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [] };
+export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [], purchases: [] };
+
+/** Días que faltan para una fecha YYYY-MM-DD (negativo si ya pasó). */
+export function daysUntil(date: string | null): number | null {
+  if (!date) return null;
+  const t = new Date(`${date}T00:00:00`).getTime();
+  if (Number.isNaN(t)) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.round((t - today) / 864e5);
+}
+export function expiryText(date: string | null): { text: string; level: "ok" | "soon" | "today" | "expired" } | null {
+  const d = daysUntil(date);
+  if (d === null) return null;
+  if (d < 0) return { text: d === -1 ? "venció ayer" : `venció hace ${-d} días`, level: "expired" };
+  if (d === 0) return { text: "vence hoy", level: "today" };
+  if (d === 1) return { text: "vence mañana", level: "soon" };
+  if (d <= 3) return { text: `vence en ${d} días`, level: "soon" };
+  return { text: `vence el ${new Date(`${date}T00:00:00`).toLocaleDateString("es-CL", { day: "numeric", month: "short" })}`, level: "ok" };
+}
 
 // ---------- Categoría automática según el nombre ----------
 const CATEGORY_WORDS: Array<[RegExp, string, string]> = [

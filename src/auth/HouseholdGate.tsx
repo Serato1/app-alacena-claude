@@ -237,12 +237,12 @@ export function HouseholdGate({ session, children }: { session: Session; childre
                   <span className="ala-menu-icon">🏠</span>
                   <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
                     <span style={{ display: "block", fontWeight: 800, fontSize: 15 }}>{h.name}</span>
-                    <span style={{ display: "block", fontSize: 12.5, color: "#64706c" }}>
+                    <span style={{ display: "block", fontSize: 12.5, color: "var(--c-textMuted)" }}>
                       {h.id === activeId ? "Hogar actual · toca para volver" : "Toca para entrar"}
                       {h.owner_id === session.user.id ? " · Administras este hogar" : ""}
                     </span>
                   </span>
-                  <ArrowRight size={18} color="#0f766e" />
+                  <ArrowRight size={18} color="var(--c-green)" />
                 </button>
               ))}
             </div>

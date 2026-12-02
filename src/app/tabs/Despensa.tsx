@@ -12,7 +12,7 @@ import {
 import type { Actions } from "../../lib/useAlacena";
 import { QuickAdd } from "../../components/QuickAdd";
 import { findByName } from "../../lib/assistant";
-import { guessCategory } from "../../lib/alacena";
+import { daysUntil, expiryText, guessCategory } from "../../lib/alacena";
 import {
   Chip,
   DeleteButton,
@@ -51,15 +51,16 @@ export function Despensa({ data, actions }: Props) {
 }
 
 function Alacena({ data, actions }: Props) {
-  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", cat: "Otros" });
+  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", cat: "Otros", expires: "" });
+  const [dateFor, setDateFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState<string | null>(null);
 
   function add() {
     const qty = parseFloat(form.qty);
     if (!form.name.trim() || !qty || qty <= 0) return;
-    void actions.addPantry(form.name.trim(), qty, form.unit, form.cat);
-    setForm({ name: "", qty: "", unit: form.unit, cat: form.cat });
+    void actions.addPantry(form.name.trim(), qty, form.unit, form.cat, form.expires || null);
+    setForm({ name: "", qty: "", unit: form.unit, cat: form.cat, expires: "" });
   }
 
   const term = search.trim().toLowerCase();
@@ -67,7 +68,11 @@ function Alacena({ data, actions }: Props) {
   const extraCats = [...new Set(data.pantry.map((p) => p.cat))].filter((c) => !PANTRY_CATEGORIES.includes(c));
   const allCats = [...PANTRY_CATEGORIES, ...extraCats];
   const usedCats = allCats.filter((c) => data.pantry.some((p) => p.cat === c));
-  const groups = allCats.map((cat) => ({ cat, items: filtered.filter((p) => p.cat === cat) })).filter((g) => g.items.length);
+  const byExpiry = (a: { expiresOn: string | null }, b: { expiresOn: string | null }) =>
+    (daysUntil(a.expiresOn) ?? 99999) - (daysUntil(b.expiresOn) ?? 99999);
+  const groups = allCats
+    .map((cat) => ({ cat, items: filtered.filter((p) => p.cat === cat).sort(byExpiry) }))
+    .filter((g) => g.items.length);
   const filtering = term !== "" || catFilter !== null;
 
   return (
@@ -92,6 +97,10 @@ function Alacena({ data, actions }: Props) {
           <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={PANTRY_UNITS} flex={1} />
           <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={PANTRY_CATEGORIES} flex={1.4} />
         </Row>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+          📅 Vence el
+          <input className="ala-input" type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} style={{ flex: 1 }} />
+        </label>
         <PrimaryButton onClick={add} label="Agregar con estos detalles" color={C.green} />
       </QuickAdd>
 
@@ -147,20 +156,74 @@ function Alacena({ data, actions }: Props) {
           <div style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, color: CATEGORY_COLORS[g.cat] ?? C.textMuted, marginBottom: 8 }}>
             {g.cat}
           </div>
-          {g.items.map((p) => (
-            <div className="ala-card" style={rowCard} key={p.id}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{p.name}</div>
-                <div style={{ fontSize: 13, color: p.qty <= 0 ? C.red : C.textMuted }}>
-                  {p.qty <= 0 ? "Sin stock" : `${p.qty} ${p.unit}`}
-                  {p.addedBy ? ` · agregado por ${p.addedBy}` : ""}
+          {g.items.map((p) => {
+            const exp = expiryText(p.expiresOn);
+            const expColor = !exp ? C.textMuted : exp.level === "ok" ? C.textMuted : exp.level === "soon" ? C.gold : C.red;
+            const expBg = !exp || exp.level === "ok" ? "transparent" : exp.level === "soon" ? C.goldSoft : C.redSoft;
+            return (
+              <div key={p.id}>
+                <div className="ala-card" style={rowCard}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>{p.name}</div>
+                    <div style={{ fontSize: 13, color: p.qty <= 0 ? C.red : C.textMuted }}>
+                      {p.qty <= 0 ? "Sin stock" : `${p.qty} ${p.unit}`}
+                      {p.addedBy ? ` · ${p.addedBy}` : ""}
+                    </div>
+                    {exp && (
+                      <span
+                        style={{ display: "inline-block", marginTop: 4, fontSize: 11.5, fontWeight: 700, color: expColor, background: expBg, borderRadius: 8, padding: exp.level === "ok" ? 0 : "2px 7px" }}
+                      >
+                        {exp.level === "ok" ? "📅 " : "⚠️ "}
+                        {exp.text}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    className="ala-press"
+                    aria-label={`Fecha de vencimiento de ${p.name}`}
+                    title="Fecha de vencimiento"
+                    onClick={() => setDateFor(dateFor === p.id ? null : p.id)}
+                    style={{ width: 34, height: 34, borderRadius: 10, border: `1px solid ${C.border}`, background: C.inputBg, cursor: "pointer", fontSize: 15, flexShrink: 0 }}
+                  >
+                    📅
+                  </button>
+                  <SmallButton onClick={() => void actions.changePantryQty(p, -1)} label="–" aria={`Quitar 1 a ${p.name}`} />
+                  <SmallButton onClick={() => void actions.changePantryQty(p, 1)} label="+" aria={`Agregar 1 a ${p.name}`} />
+                  <DeleteButton onClick={() => void actions.removePantry(p)} label={`Eliminar ${p.name}`} />
                 </div>
+                {dateFor === p.id && (
+                  <div className="ala-view" style={{ display: "flex", gap: 8, alignItems: "center", margin: "-2px 0 10px", padding: "10px 12px", background: C.card, border: `1px solid ${C.border}`, borderRadius: 14 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700 }}>Vence el</span>
+                    <input
+                      className="ala-input"
+                      type="date"
+                      defaultValue={p.expiresOn ?? ""}
+                      aria-label={`Vence el (${p.name})`}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          void actions.updatePantry(p.id, { expiresOn: e.target.value });
+                          setDateFor(null);
+                        }
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                    {p.expiresOn && (
+                      <button
+                        className="ala-link"
+                        style={{ color: C.red }}
+                        onClick={() => {
+                          void actions.updatePantry(p.id, { expiresOn: null });
+                          setDateFor(null);
+                        }}
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-              <SmallButton onClick={() => void actions.changePantryQty(p, -1)} label="–" aria={`Quitar 1 a ${p.name}`} />
-              <SmallButton onClick={() => void actions.changePantryQty(p, 1)} label="+" aria={`Agregar 1 a ${p.name}`} />
-              <DeleteButton onClick={() => void actions.removePantry(p)} label={`Eliminar ${p.name}`} />
-            </div>
-          ))}
+            );
+          })}
         </div>
       ))}
     </div>

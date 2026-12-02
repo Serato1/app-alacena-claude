@@ -1,3 +1,5 @@
+import { parseSize, sameSize, unitPrice } from "../shared/units.js";
+
 // Búsqueda de productos en las tiendas en línea de supermercados chilenos.
 // Se ejecuta en el servidor (funciones de Vercel), nunca en el navegador.
 // Cada tienda es "mejor esfuerzo": si una falla, las demás siguen funcionando.
@@ -282,13 +284,28 @@ export async function readJson<T>(req: Request, maxBytes: number): Promise<T | n
   }
 }
 
-/** Elige los productos que mejor coinciden con la búsqueda (hasta 2 por tienda), ordenados por precio. */
+/**
+ * Elige los productos que mejor coinciden con la búsqueda (hasta 2 por tienda).
+ * Si la búsqueda indica tamaño ("1 kg"), solo compara ese formato. Ordena por precio por kilo/litro
+ * cuando todos los productos lo tienen; si no, por precio.
+ */
 export function bestQuotes(query: string, results: Array<{ store: StoreName; items: Product[] }>): Product[] {
   const scored = results.flatMap((r) => r.items.map((p) => ({ p, score: relevance(query, p.productName) })));
   const top = Math.max(0, ...scored.map((x) => x.score));
-  const out: Product[] = [];
-  if (top >= 0.5) {
-    for (const r of results) out.push(...scored.filter((x) => x.p.store === r.store && x.score >= top - 1e-9).map((x) => x.p).slice(0, 2));
+  if (top < 0.5) return [];
+  let pool = scored.filter((x) => x.score >= top - 1e-9);
+  const wanted = parseSize(query);
+  if (wanted) {
+    const same = pool.filter((x) => sameSize(parseSize(x.p.productName), wanted));
+    if (same.length) pool = same;
   }
-  return out.sort((a, b) => a.price - b.price).slice(0, 8);
+  const out: Product[] = [];
+  for (const r of results) out.push(...pool.filter((x) => x.p.store === r.store).map((x) => x.p).slice(0, 2));
+  const per = out.map((p) => unitPrice(p.price, p.productName));
+  const comparable = per.every((u) => u && u.base === per[0]?.base);
+  return out
+    .map((p, i) => ({ p, key: comparable ? per[i]!.value : p.price }))
+    .sort((a, b) => a.key - b.key)
+    .map((x) => x.p)
+    .slice(0, 8);
 }

@@ -207,7 +207,7 @@ export function Segmented<T extends string>({
       style={{
         display: "flex",
         gap: 4,
-        background: "#E9EEEC",
+        background: C.segBg,
         borderRadius: 14,
         padding: 4,
         marginBottom: 14,

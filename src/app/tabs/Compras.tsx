@@ -17,6 +17,8 @@ import { priceKey, useBestPrices, usePriceUpdates } from "../../lib/prices";
 import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
 import { QuickAdd } from "../../components/QuickAdd";
+import { SuperMode } from "../Extras";
+import { unitPrice } from "../../../shared/units";
 import { findByName } from "../../lib/assistant";
 import { guessCategory } from "../../lib/alacena";
 import {
@@ -41,6 +43,7 @@ export function Lista({ data, actions }: Props) {
   const householdId = useHouseholdId();
   const [form, setForm] = useState({ name: "", qty: "", unit: "unid", price: "", cat: "Otros" });
   const [scan, setScan] = useState(false);
+  const [superMode, setSuperMode] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [pref, setPref] = useState<PreferenciaSucursal>({ cadena: null, comuna: null, sucursalId: null });
   const [notice, setNotice] = useState<string | null>(null);
@@ -116,6 +119,13 @@ export function Lista({ data, actions }: Props) {
           {notice}
         </div>
       )}
+
+      {data.shopping.length > 0 && (
+        <button className="ala-press ala-super-btn" onClick={() => setSuperMode(true)}>
+          🛒 Voy al súper · modo compra
+        </button>
+      )}
+      {superMode && <SuperMode data={data} actions={actions} householdId={householdId} onClose={() => setSuperMode(false)} />}
 
       {data.shopping.length === 0 && <Empty text="No tienes nada pendiente por comprar." />}
 
@@ -579,6 +589,9 @@ function PriceResults({ query, onUsePrice, inList }: { query: string; onUsePrice
               </div>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontSize: 15, fontWeight: 800, color: i === 0 ? C.green : C.text }}>{money(qt.price)}</div>
+                {unitPrice(qt.price, qt.productName) && (
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: C.textMuted }}>{unitPrice(qt.price, qt.productName)!.label}</div>
+                )}
                 {ch && (
                   <div style={{ fontSize: 10.5, fontWeight: 800, color: ch === "down" ? C.green : C.red }}>{ch === "down" ? "▼ bajó" : "▲ subió"}</div>
                 )}

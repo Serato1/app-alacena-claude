@@ -1,4 +1,5 @@
-import { C, CATEGORY_COLORS, money, timeAgo, type AlacenaData, type PantryItem, type Reminder } from "../../lib/alacena";
+import { C, CATEGORY_COLORS, daysUntil, expiryText, money, timeAgo, type AlacenaData, type PantryItem, type Reminder } from "../../lib/alacena";
+import { NotifyButton } from "../Settings";
 import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
 import type { Tab } from "../MainApp";
@@ -43,6 +44,7 @@ export function Inicio({ data, actions, profileName, onGo, onAssistant }: { data
 
 
       <Reminders data={data} actions={actions} onAssistant={onAssistant} />
+      <Expiring data={data} onGo={onGo} />
 
       <section className="ala-card" style={panel}>
         <div style={label}>Se está acabando</div>
@@ -198,11 +200,7 @@ function Reminders({ data, actions, onAssistant }: { data: AlacenaData; actions:
     <section className="ala-card" style={panel}>
       <div style={{ ...label, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span>⏰ Recordatorios</span>
-        {canNotify && Notification.permission === "default" && (
-          <button className="ala-link" style={{ color: C.green, textTransform: "none", letterSpacing: 0 }} onClick={() => void Notification.requestPermission()}>
-            Activar avisos
-          </button>
-        )}
+        {canNotify && <NotifyButton compact />}
       </div>
       {pending.slice(0, 6).map((r: Reminder) => {
         const overdue = r.dueAt !== null && r.dueAt < Date.now();
@@ -231,6 +229,29 @@ function Reminders({ data, actions, onAssistant }: { data: AlacenaData; actions:
           </div>
         );
       })}
+    </section>
+  );
+}
+
+function Expiring({ data, onGo }: { data: AlacenaData; onGo: Go }) {
+  const soon = data.pantry
+    .filter((p) => p.qty > 0 && p.expiresOn && (daysUntil(p.expiresOn) ?? 99) <= 5)
+    .sort((a, b) => (daysUntil(a.expiresOn) ?? 0) - (daysUntil(b.expiresOn) ?? 0));
+  if (!soon.length) return null;
+  return (
+    <section className="ala-card" style={panel}>
+      <div style={label}>🥫 Por vencer</div>
+      {soon.slice(0, 6).map((p) => {
+        const e = expiryText(p.expiresOn)!;
+        const bad = e.level === "expired" || e.level === "today";
+        return (
+          <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderBottom: `1px solid ${C.bg}` }}>
+            <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{p.name}</span>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: bad ? C.red : C.gold }}>{e.text}</span>
+          </div>
+        );
+      })}
+      <More text="Ver la despensa" onClick={() => onGo("despensa")} />
     </section>
   );
 }

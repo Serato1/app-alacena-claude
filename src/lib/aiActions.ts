@@ -13,7 +13,9 @@ export type AIAction = {
   category?: string;
   text?: string;
   due_at?: string;
+  expires_on?: string;
 };
+const validDate = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) ? d : undefined);
 
 const SHOP_UNITS = ["unid", "kg", "gr", "lt", "ml", "paquete"];
 const PANTRY_UNITS = ["unid", "kg", "g", "L", "ml", "paquete"];
@@ -40,7 +42,7 @@ export function buildContext(d: AlacenaData): string {
   const now = Date.now();
   return [
     `Lista de compras: ${fmt(d.shopping.slice(0, 120).map((i) => `${i.name} ${i.qty} ${i.unit}${i.price ? ` a ${money(i.price)} c/u` : ""} [${i.cat}]`))}`,
-    `Despensa: ${fmt(d.pantry.slice(0, 150).map((i) => `${i.name} ${i.qty} ${i.unit} [${i.cat}]`))}`,
+    `Despensa: ${fmt(d.pantry.slice(0, 150).map((i) => `${i.name} ${i.qty} ${i.unit} [${i.cat}]${i.expiresOn ? ` (vence ${i.expiresOn})` : ""}`))}`,
     `Carnes en porciones: ${fmt(d.butcher.slice(0, 30).map((b) => `${b.name} quedan ${Math.round(b.remainingGrams)} g`))}`,
     `Mascotas: ${fmt(d.pets.slice(0, 10).map((p) => `${p.name} (${p.kind}) quedan ${Math.round(p.remainingGrams)} g, ${p.dailyGrams} g/día`))}`,
     `Deseos: ${fmt(d.wishlist.slice(0, 50).map((w) => `${w.name}${w.price ? ` ${money(w.price)}` : ""}${w.done ? " (comprado)" : ""}`))}`,
@@ -113,7 +115,7 @@ export function describeAction(a: AIAction): string {
     case "remove_shopping": return `🗑️ Quitado de la lista: ${n}`;
     case "mark_bought": return `✅ Comprado y pasado a la despensa: ${n}`;
     case "add_pantry": return `🥫 Agregado a la despensa: ${n}${a.qty ? ` (${a.qty}${UNIT_LABEL(pantryUnit(a.unit))})` : ""}`;
-    case "update_pantry": return `✏️ Despensa: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.qty !== undefined ? ` → ${a.qty}${UNIT_LABEL(pantryUnit(a.unit))}` : ""}`;
+    case "update_pantry": return `✏️ Despensa: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.qty !== undefined ? ` → ${a.qty}${UNIT_LABEL(pantryUnit(a.unit))}` : ""}${a.expires_on ? ` · vence ${a.expires_on}` : ""}`;
     case "remove_pantry": return `🗑️ Quitado de la despensa: ${n}`;
     case "add_wish": return `⭐ Agregado a deseos: ${n}`;
     case "update_wish": return `✏️ Deseos: ${n}${a.new_name ? ` → ${a.new_name}` : ""}${a.price !== undefined ? ` → ${money(a.price)}` : ""}`;
@@ -172,7 +174,8 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           const existing = findByName(data.pantry, name);
           const qty = validQty(a.qty) ?? 1;
           if (existing) await actions.changePantryQty(existing, qty);
-          else await actions.addPantry(name, qty, pantryUnit(a.unit) ?? "unid", a.category || guessCategory(name).pantry);
+          else await actions.addPantry(name, qty, pantryUnit(a.unit) ?? "unid", a.category || guessCategory(name).pantry, validDate(a.expires_on) ?? null);
+          if (existing && validDate(a.expires_on)) await actions.updatePantry(existing.id, { expiresOn: validDate(a.expires_on)! });
           break;
         }
         case "update_pantry": {
@@ -186,6 +189,7 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
             ...(typeof a.qty === "number" && a.qty >= 0 ? { qty: +a.qty.toFixed(2) } : {}),
             ...(pantryUnit(a.unit) ? { unit: pantryUnit(a.unit) } : {}),
             ...(a.category ? { cat: a.category } : {}),
+            ...(validDate(a.expires_on) ? { expiresOn: validDate(a.expires_on)! } : {}),
           });
           break;
         }

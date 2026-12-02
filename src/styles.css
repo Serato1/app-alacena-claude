@@ -964,3 +964,111 @@ a {
     margin: 10px auto 0;
   }
 }
+
+/* Modo súper */
+.ala-super {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--c-bg);
+  display: flex;
+  flex-direction: column;
+  animation: 0.25s ease-out both ala-fade-in;
+}
+.ala-super-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  background: var(--surface-glass);
+  border-bottom: 1px solid var(--c-border);
+}
+.ala-super-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--c-card);
+  border: 1px solid var(--c-border);
+  border-radius: 18px;
+  padding: 16px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  color: var(--c-text);
+}
+.ala-super-row.is-on {
+  background: var(--c-greenSoft);
+  border-color: var(--c-green);
+  opacity: 0.8;
+}
+.ala-super-check {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid var(--c-green);
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  font-weight: 900;
+  color: #fff;
+  flex-shrink: 0;
+}
+.ala-super-row.is-on .ala-super-check {
+  background: var(--c-green);
+}
+.ala-super-foot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--c-border);
+}
+.ala-super-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px solid var(--c-blue);
+  background: var(--c-blueSoft);
+  color: var(--c-blue);
+  border-radius: 14px;
+  padding: 12px;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  margin-top: 12px;
+}
+.ala-switch {
+  width: 46px;
+  height: 26px;
+  border-radius: 99px;
+  background: var(--c-segBg);
+  border: 1px solid var(--c-border);
+  position: relative;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+.ala-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: left 0.15s;
+}
+.ala-switch.is-on {
+  background: var(--c-green);
+  border-color: var(--c-green);
+}
+.ala-switch.is-on::after {
+  left: 22px;
+}

@@ -1,6 +1,6 @@
 // Service worker de Mi Alacena: deja la app instalable y abre sin conexión.
 // Nunca guarda en caché datos de Supabase ni de /api (siempre van a la red).
-const CACHE = "alacena-v3";
+const CACHE = "alacena-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/logo.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -52,4 +52,36 @@ self.addEventListener("fetch", (event) => {
       ),
     );
   }
+});
+
+// Notificaciones push: recordatorios y productos por vencer, aunque la app esté cerrada.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: "Mi Alacena", body: event.data ? event.data.text() : "" };
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Mi Alacena", {
+      body: data.body || "",
+      tag: data.tag,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: data.url || "/" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ("focus" in c) return c.focus();
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });
