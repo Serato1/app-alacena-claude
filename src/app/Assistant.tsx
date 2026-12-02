@@ -40,7 +40,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
   const [msgs, setMsgs] = useState<Msg[]>([
     {
       from: "bot",
-      text: "¡Hola! Soy tu asistente de la alacena. Escríbeme o toca 🎤 y dime qué necesitas.",
+      text: "¡Hola! Soy tu asistente de Kasa. Escríbeme o toca 🎤 y dime qué necesitas.",
       chips: ["¿Qué me falta?", "¿Qué cocino hoy?", "Recuérdame comprar pan mañana", "Ayuda"],
     },
   ]);

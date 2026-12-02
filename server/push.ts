@@ -97,7 +97,7 @@ export async function sendTestNotification(userToken: string): Promise<{ sent: n
       try {
         await webpush.sendNotification(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-          JSON.stringify({ title: "🔔 Mi Alacena", body: "¡Los avisos funcionan! Así te llegarán los recordatorios y vencimientos.", tag: "prueba", url: "/" }),
+          JSON.stringify({ title: "🔔 Kasa", body: "¡Los avisos funcionan! Así te llegarán los recordatorios y vencimientos.", tag: "prueba", url: "/" }),
           { TTL: 600 },
         );
         sent++;

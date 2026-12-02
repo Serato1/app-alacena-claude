@@ -10,7 +10,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
       <header className="ala-hero" style={{ color: C.headerText, padding: "18px 20px" }}>
         <div style={{ maxWidth: 680, margin: "0 auto" }}>
           <a href="/" style={{ color: C.headerSub, fontSize: 13, fontWeight: 600, textDecoration: "none" }}>
-            ← Volver a Mi Alacena
+            ← Volver a Kasa
           </a>
           <h1 style={{ fontSize: 24, fontWeight: 800, margin: "10px 0 0" }}>{title}</h1>
           <p style={{ fontSize: 12.5, color: C.headerSub, margin: "6px 0 0" }}>Última actualización: {UPDATED}</p>
@@ -44,7 +44,7 @@ export function Privacidad() {
   return (
     <Page title="Política de Privacidad">
       <P>
-        Mi Alacena es una aplicación para organizar la despensa y las compras de un hogar. Esta política explica qué datos guarda, dónde
+        Kasa es una aplicación para organizar la despensa y las compras de un hogar. Esta política explica qué datos guarda, dónde
         quedan y con quién se comparten. Está escrita en lenguaje directo a propósito: no hay letra chica.
       </P>
       <S title="Quién es responsable">
@@ -161,10 +161,10 @@ export function Privacidad() {
 export function Terminos() {
   return (
     <Page title="Condiciones del Servicio">
-      <P>Al usar Mi Alacena aceptas estas condiciones. Son breves porque la aplicación también lo es.</P>
+      <P>Al usar Kasa aceptas estas condiciones. Son breves porque la aplicación también lo es.</P>
       <S title="Qué es esto">
         <P>
-          Mi Alacena es una aplicación gratuita para organizar la despensa y las compras de un hogar. La administra una persona particular,
+          Kasa es una aplicación gratuita para organizar la despensa y las compras de un hogar. La administra una persona particular,
           no una empresa, y se ofrece tal como está.
         </P>
       </S>

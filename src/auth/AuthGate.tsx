@@ -82,7 +82,7 @@ export function AuthCard({ children }: { children: ReactNode }) {
       <section className="ha-card">
         <div className="ha-brand">
           <Logo size={34} />
-          <span>Mi Alacena</span>
+          <span>Kasa</span>
         </div>
         {children}
       </section>

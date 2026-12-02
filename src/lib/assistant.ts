@@ -1,4 +1,4 @@
-// Asistente de Mi Alacena: entiende órdenes en español (escritas o dictadas) sin usar IA de pago.
+// Asistente de Kasa: entiende órdenes en español (escritas o dictadas) sin usar IA de pago.
 // Convierte el texto en acciones sobre la lista de compras, la despensa y los deseos.
 
 import { findInPantry, money, type AlacenaData } from "./alacena";

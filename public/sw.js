@@ -1,6 +1,6 @@
-// Service worker de Mi Alacena: deja la app instalable y abre sin conexión.
+// Service worker de Kasa: deja la app instalable y abre sin conexión.
 // Nunca guarda en caché datos de Supabase ni de /api (siempre van a la red).
-const CACHE = "alacena-v4";
+const CACHE = "alacena-v5";
 const SHELL = ["/", "/manifest.webmanifest", "/logo.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -60,10 +60,10 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: "Mi Alacena", body: event.data ? event.data.text() : "" };
+    data = { title: "Kasa", body: event.data ? event.data.text() : "" };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Mi Alacena", {
+    self.registration.showNotification(data.title || "Kasa", {
       body: data.body || "",
       tag: data.tag,
       icon: "/icons/icon-192.png",

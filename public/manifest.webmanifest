@@ -1,6 +1,6 @@
 {
-  "name": "Mi Alacena",
-  "short_name": "Alacena",
+  "name": "Kasa — Tu casa, compras y ahorro",
+  "short_name": "Kasa",
   "description": "Despensa, compras, carnicería, mascotas y deseos del hogar, compartidos en tiempo real.",
   "lang": "es-CL",
   "start_url": "/",
@@ -10,8 +10,8 @@
   "background_color": "#F4F6F5",
   "theme_color": "#0B3B33",
   "icons": [
-    { "src": "/icons/icon-192.png?v=3", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/icon-512.png?v=3", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icons/icon-192.png?v=4", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png?v=4", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png?v=4", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

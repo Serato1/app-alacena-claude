@@ -1,4 +1,4 @@
-// Asistente con IA de Mi Alacena.
+// Asistente con IA de Kasa.
 // Recibe la conversación y un resumen del hogar; devuelve una respuesta y una lista de acciones
 // que la app ejecuta con la sesión del usuario (así se respetan las reglas de privacidad del hogar).
 // Proveedor: Claude (ANTHROPIC_API_KEY) si existe; si no, Google Gemini (GEMINI_API_KEY, plan gratuito).
@@ -41,7 +41,7 @@ export type AssistantOutput = { reply: string; transcript?: string; actions: Ass
 
 export const providerAvailable = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.GEMINI_API_KEY);
 
-const SYSTEM = `Eres el asistente de "Mi Alacena", una app chilena para organizar la despensa, la lista de compras, los deseos y los recordatorios de un hogar.
+const SYSTEM = `Eres el asistente de "Kasa", una app para organizar la despensa, la lista de compras, los deseos y los recordatorios de un hogar, y para ahorrar con precios y ofertas.
 Hablas español de Chile, cercano y breve (1 a 4 frases, sin markdown ni asteriscos; puedes usar viñetas con "•" y algún emoji).
 
 Puedes:

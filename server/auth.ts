@@ -1,5 +1,5 @@
 // Verificación de sesión para las funciones del servidor: solo usuarios con sesión iniciada
-// en Mi Alacena pueden usar el asistente, los precios y el reconocimiento de fotos.
+// en Kasa pueden usar el asistente, los precios y el reconocimiento de fotos.
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config.js";
 import { json } from "./stores.js";
 

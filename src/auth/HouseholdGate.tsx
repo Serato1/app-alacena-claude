@@ -199,7 +199,7 @@ export function HouseholdGate({ session, children }: { session: Session; childre
             <Logo size={34} />
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="ala-home-label">Mi Alacena</div>
+            <div className="ala-home-label">Kasa</div>
             <div className="ala-home-name">Hogares e invitaciones</div>
           </div>
           <button className="ala-signout-btn" disabled={busy} onClick={signOut}>
@@ -399,7 +399,7 @@ export function HouseholdGate({ session, children }: { session: Session; childre
 
 function inviteMessage(household: string, code: string, email: string) {
   return [
-    `Te invito a nuestra despensa "${household}" en Mi Alacena.`,
+    `Te invito a nuestra despensa "${household}" en Kasa.`,
     "",
     `1. Entra a ${window.location.origin}`,
     `2. Inicia sesión con ${email}`,
@@ -429,7 +429,7 @@ function InviteShare({ code, household, email }: { code: string; household: stri
     const text = inviteMessage(household, code, email);
     if (navigator.share) {
       try {
-        await navigator.share({ title: "Invitación a Mi Alacena", text });
+        await navigator.share({ title: "Invitación a Kasa", text });
         return;
       } catch {
         /* cancelado: copiamos */

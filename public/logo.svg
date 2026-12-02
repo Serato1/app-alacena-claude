@@ -5,11 +5,11 @@
       <stop offset="0.55" stop-color="#0F766E"/>
       <stop offset="1" stop-color="#0B3B33"/>
     </linearGradient>
-    <linearGradient id="jar" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="house" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFFFFF"/>
       <stop offset="1" stop-color="#E6F6F3"/>
     </linearGradient>
-    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="k" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FDBA74"/>
       <stop offset="1" stop-color="#F97316"/>
     </linearGradient>
@@ -20,18 +20,10 @@
   </defs>
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
   <rect width="512" height="512" rx="116" fill="url(#glow)"/>
-  <!-- hoja -->
-  <path d="M262 112c34-30 86-34 118-22-6 34-30 78-80 88-20 4-36 0-46-6 0-22 2-44 8-60z" fill="#86EFAC"/>
-  <path d="M256 176c14-26 40-50 74-66" stroke="#0B3B33" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round" fill="none"/>
-  <!-- tapa -->
-  <rect x="168" y="150" width="176" height="44" rx="18" fill="#FFFFFF" fill-opacity="0.92"/>
-  <!-- frasco -->
-  <path d="M152 214c0-14 11-24 24-24h160c13 0 24 10 24 24v170c0 30-24 54-54 54H206c-30 0-54-24-54-54V214z" fill="url(#jar)"/>
-  <!-- contenido -->
-  <path d="M176 300c40-18 80 14 120 0s40-10 40-10v94c0 18-14 32-32 32H208c-18 0-32-14-32-32v-84z" fill="url(#fill)"/>
-  <circle cx="226" cy="352" r="11" fill="#FFF7ED" fill-opacity="0.85"/>
-  <circle cx="276" cy="380" r="8" fill="#FFF7ED" fill-opacity="0.7"/>
-  <circle cx="300" cy="338" r="6" fill="#FFF7ED" fill-opacity="0.6"/>
-  <!-- brillo -->
-  <rect x="180" y="214" width="16" height="64" rx="8" fill="#FFFFFF"/>
+  <!-- chimenea (detrás del techo) -->
+  <rect x="330" y="112" width="46" height="110" rx="10" fill="#D5EFEA"/>
+  <!-- casa -->
+  <path d="M256 92c9 0 17 3 24 9l132 112c9 8 14 19 14 31v146c0 23-19 42-42 42H128c-23 0-42-19-42-42V244c0-12 5-23 14-31L232 101c7-6 15-9 24-9z" fill="url(#house)"/>
+  <!-- K -->
+  <path d="M198 222c0-11 9-20 20-20h4c11 0 20 9 20 20v52l58-63c5-6 12-9 20-9h10c17 0 26 20 14 33l-56 60 62 72c11 13 2 33-15 33h-11c-8 0-15-3-20-9l-62-72v61c0 11-9 20-20 20h-4c-11 0-20-9-20-20V222z" fill="url(#k)"/>
 </svg>

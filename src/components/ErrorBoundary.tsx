@@ -7,7 +7,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     return { failed: true };
   }
   componentDidCatch(error: unknown) {
-    console.error("Mi Alacena:", error);
+    console.error("Kasa:", error);
   }
   render() {
     if (!this.state.failed) return this.props.children;

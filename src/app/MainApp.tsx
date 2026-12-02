@@ -56,7 +56,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
       play("feed");
       vibrate(200);
       try {
-        if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification("⏰ Mi Alacena", { body: text, icon: "/icons/icon-192.png" });
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification("⏰ Kasa", { body: text, icon: "/icons/icon-192.png" });
       } catch {
         /* algunos teléfonos solo permiten avisos desde el service worker */
       }
@@ -119,7 +119,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <div className="ala-pulse">
             <Logo size={56} />
           </div>
-          Cargando tu alacena…
+          Cargando tu Kasa…
         </div>
       </div>
     );

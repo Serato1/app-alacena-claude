@@ -1,8 +1,8 @@
-/** Logo de Mi Alacena (frasco con hoja sobre fondo verde azulado). */
+/** Logo de Kasa (casita con una K sobre fondo verde azulado). */
 export function Logo({ size = 40, rounded = true }: { size?: number; rounded?: boolean }) {
   return (
     <img
-      src="/logo.svg"
+      src="/logo.svg?v=4"
       width={size}
       height={size}
       alt=""

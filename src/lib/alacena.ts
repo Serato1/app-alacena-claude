@@ -1,4 +1,4 @@
-// Constantes, tema y utilidades compartidas de Mi Alacena.
+// Constantes, tema y utilidades compartidas de Kasa.
 
 export const PANTRY_CATEGORIES = [
   "Carnes",

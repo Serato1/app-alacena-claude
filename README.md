@@ -1,4 +1,6 @@
-# Mi Alacena
+# Kasa
+
+*Tu casa, tus compras, tu ahorro.* (Antes "Mi Alacena".)
 
 App para organizar la despensa y las compras de la casa. Funciona en el celular (se instala como app), tablet y computador.
 Cada persona entra con **su propia cuenta** y cada hogar tiene **su despensa privada**. Para compartir un hogar se invita por correo.
