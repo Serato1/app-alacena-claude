@@ -12,12 +12,13 @@ import {
   type PantryItem,
   type PetItem,
   type Profile,
+  type Reminder,
   type ShoppingItem,
   type WishItem,
 } from "./alacena";
 
 const num = (v: unknown) => (typeof v === "number" ? v : parseFloat(String(v ?? 0)) || 0);
-const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity"] as const;
+const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders"] as const;
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -35,7 +36,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
     try {
       const q = (t: string) =>
         supabase.from(t).select("*").eq("household_id", householdId).order("created_at", { ascending: true });
-      const [pantry, shopping, butcher, wishlist, pets, activity] = await Promise.all([
+      const [pantry, shopping, butcher, wishlist, pets, activity, reminders] = await Promise.all([
         q("pantry"),
         q("shopping"),
         q("butcher"),
@@ -47,7 +48,9 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           .eq("household_id", householdId)
           .order("created_at", { ascending: false })
           .limit(60),
+        q("reminders"),
       ]);
+      // Si la tabla de recordatorios aún no existe, la app sigue funcionando sin ellos.
       for (const r of [pantry, shopping, butcher, wishlist, pets, activity]) if (r.error) throw r.error;
 
       // Descuento automático diario de comida de mascotas (idempotente: fija last_auto_date en hoy).
@@ -128,6 +131,14 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           text: String(e.text ?? ""),
           time: new Date(String(e.created_at)).getTime(),
         })),
+        reminders: (reminders.error ? [] : rows(reminders)).map((e) => ({
+          id: e.id,
+          text: String(e.text),
+          dueAt: e.due_at ? new Date(String(e.due_at)).getTime() : null,
+          done: Boolean(e.done),
+          addedBy: (e.added_by as string) ?? null,
+          createdAt: new Date(String(e.created_at)).getTime(),
+        })),
       });
       setLoaded(true);
       setError("");
@@ -205,6 +216,38 @@ export function useAlacena(profile: Profile | null, householdId: string) {
     await supabase.from("pantry").delete().eq("id", item.id).eq("household_id", hh).throwOnError();
     await log("remove", `quitó ${item.name} de la alacena`);
     await load();
+  };
+
+  const updatePantry = async (id: string, changes: Partial<Pick<PantryItem, "name" | "qty" | "unit" | "cat">>) => {
+    patch((d) => ({ ...d, pantry: d.pantry.map((p) => (p.id === id ? { ...p, ...changes } : p)) }));
+    const row: Record<string, unknown> = {};
+    if (changes.name !== undefined) row.name = changes.name;
+    if (changes.qty !== undefined) row.qty = Math.max(0, changes.qty);
+    if (changes.unit !== undefined) row.unit = changes.unit;
+    if (changes.cat !== undefined) row.cat = changes.cat;
+    await supabase.from("pantry").update(row).eq("id", id).eq("household_id", hh).throwOnError();
+  };
+
+  // ---------- Recordatorios ----------
+  const addReminder = async (text: string, dueAt: number | null) => {
+    await supabase
+      .from("reminders")
+      .insert({ household_id: hh, text, due_at: dueAt ? new Date(dueAt).toISOString() : null, added_by: who })
+      .throwOnError();
+    await log("add", `creó el recordatorio “${text}”`);
+    await load();
+  };
+  const toggleReminder = async (r: Reminder) => {
+    patch((d) => ({ ...d, reminders: d.reminders.map((x) => (x.id === r.id ? { ...x, done: !r.done } : x)) }));
+    await supabase.from("reminders").update({ done: !r.done }).eq("id", r.id).eq("household_id", hh).throwOnError();
+  };
+  const removeReminder = async (r: Reminder) => {
+    patch((d) => ({ ...d, reminders: d.reminders.filter((x) => x.id !== r.id) }));
+    await supabase.from("reminders").delete().eq("id", r.id).eq("household_id", hh).throwOnError();
+  };
+  const updateWish = async (id: string, changes: Partial<Pick<WishItem, "name" | "price" | "store" | "link">>) => {
+    patch((d) => ({ ...d, wishlist: d.wishlist.map((w) => (w.id === id ? { ...w, ...changes } : w)) }));
+    await supabase.from("wishlist").update(changes).eq("id", id).eq("household_id", hh).throwOnError();
   };
 
   // ---------- Compras ----------
@@ -414,6 +457,11 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       updateDailyGrams: safe(updateDailyGrams),
       toggleAutoDaily: safe(toggleAutoDaily),
       removePet: safe(removePet),
+      updatePantry: safe(updatePantry),
+      updateWish: safe(updateWish),
+      addReminder: safe(addReminder),
+      toggleReminder: safe(toggleReminder),
+      removeReminder: safe(removeReminder),
     },
   };
 }

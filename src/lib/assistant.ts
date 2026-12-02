@@ -13,6 +13,7 @@ export type Intent =
   | { kind: "suggest" }
   | { kind: "total" }
   | { kind: "price"; name: string }
+  | { kind: "update"; name: string | null; qty?: number; unit?: string; price?: number }
   | { kind: "help" }
   | { kind: "greet" }
   | { kind: "unknown" };
@@ -36,7 +37,7 @@ export const norm = (s: string) =>
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
-    .replace(/[¿?¡!.]/g, " ")
+    .replace(/[¿?¡!]|\.(?!\d)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -44,7 +45,11 @@ const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /** "2 litros de leche" → { name: "Leche", qty: 2, unit: "lt" } */
 export function parseItem(raw: string): ParsedItem | null {
-  let text = raw.trim().replace(/^(de|del|la|las|el|los|unos|unas|algo de|mas|más)\s+/i, "").trim();
+  let text = raw
+    .trim()
+    .replace(/(\d)([a-zA-Záéíóú])/g, "$1 $2")
+    .replace(/^(de|del|la|las|el|los|unos|unas|algo de|mas|más)\s+/i, "")
+    .trim();
   let qty = 1;
   let unit = "unid";
 
@@ -104,7 +109,7 @@ const stripTarget = (t: string) =>
 
 export function parseIntent(input: string): Intent {
   // "soft" conserva mayúsculas y acentos; "t" es la misma frase sin acentos (mismo largo) para comparar.
-  const original = input.replace(/[¿?¡!.]/g, " ").replace(/\s+/g, " ").trim();
+  const original = input.replace(/[¿?¡!]|\.(?!\d)/g, " ").replace(/\s+/g, " ").trim();
   const t = norm(original);
   if (!t) return { kind: "unknown" };
 
@@ -114,7 +119,27 @@ export function parseIntent(input: string): Intent {
   if (/(que (me )?falta|que (debo|tengo que|hay que|necesito) comprar|que compro|sugier|recomiend|que se (esta|estan) (acabando|terminando)|que se acaba)/.test(t))
     return { kind: "suggest" };
 
-  let m = t.match(/^(?:cual es el |cuanto (?:cuesta|vale|sale) (?:el |la |los |las )?|precio (?:de |del |de la |de los )?|precios (?:de |del )?)(.+)$/);
+  // Cambiar precio: "ponle precio 1990 a la leche", "cambia el precio de la leche a 1990"
+  let m = t.match(/^(?:ponle|pon|cambia(?:le)?|cambiame|actualiza)\s+(?:el\s+)?precio\s+(?:de\s+(?:la\s+|el\s+|los\s+|las\s+)?)?(.+?)\s+(?:a|en)\s+\$?\s*([\d.]+)$/);
+  if (m) return { kind: "update", name: cap(m[1]), price: parseFloat(m[2].replace(/\./g, "")) };
+  m = t.match(/^(?:ponle|pon)\s+(?:precio\s+)?\$?\s*([\d.]+)\s+(?:de precio\s+)?(?:a|al)\s+(?:la\s+|el\s+|los\s+|las\s+)?(.+)$/);
+  if (m) return { kind: "update", name: cap(m[2]), price: parseFloat(m[1].replace(/\./g, "")) };
+  // Cambiar cantidad: "cambiame la carne de 1kg a 600gr", "cambia el arroz a 2 kilos", "cambiame de 1kg a 600gr"
+  m = t
+    .replace(/(\d)([a-z])/g, "$1 $2")
+    .match(/^(?:cambia(?:me|le|lo|la)?|modifica|actualiza|corrige|deja(?:lo|la|me)?)\s+(.*?)\s*a\s+(\d+(?:[.,]\d+)?)\s*([a-z]+)?$/);
+  if (m) {
+    const unitWord = (m[3] ?? "").toLowerCase();
+    const unit = UNITS.find(([re]) => re.test(unitWord))?.[1];
+    const namePart = m[1]
+      .replace(/\s*de\s+\d+(?:[.,]\d+)?\s*[a-z]*\s*$/, "")
+      .replace(/^(la|el|los|las|lo)\s+/, "")
+      .replace(/^(cantidad\s+de(l)?\s+)/, "")
+      .trim();
+    return { kind: "update", name: namePart ? cap(namePart) : null, qty: parseFloat(m[2].replace(",", ".")), unit };
+  }
+
+  m = t.match(/^(?:cual es el |cuanto (?:cuesta|vale|sale) (?:el |la |los |las )?|precio (?:de |del |de la |de los )?|precios (?:de |del )?)(.+)$/);
   if (m && !/lista/.test(m[1])) return { kind: "price", name: cap(m[1].replace(/^(el|la|los|las)\s+/, "").trim()) };
 
   m = t.match(/^(?:tengo|hay(?! que)|queda|quedan|me queda|me quedan|tenemos)\s+(.+)$/);
@@ -194,5 +219,6 @@ export const HELP = [
   "• “quita el pan de la lista”",
   "• “¿tengo huevos?” · “¿qué me falta?”",
   "• “¿cuánto llevo?” · “precio del aceite”",
+  "• “cámbiame la carne de 1 kg a 600 gr” · “ponle precio 1990 a la leche”",
   "Toca 🎤 para dictar en vez de escribir.",
 ].join("\n");

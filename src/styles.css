@@ -924,3 +924,43 @@ a {
 .ha-shell .ala-topbar {
   margin-bottom: 0;
 }
+
+.ala-hint-card {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  border: 1px dashed #b9e3db;
+  background: #f3fbf9;
+  color: #0f766e;
+  border-radius: 16px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+.ala-toast {
+  position: sticky;
+  top: calc(62px + env(safe-area-inset-top));
+  z-index: 29;
+  margin: 10px 16px 0;
+  max-width: 568px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #fbf2e3;
+  border: 1px solid #f3d7a8;
+  color: #0f1a17;
+  border-radius: 16px;
+  padding: 10px 12px;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.12);
+}
+@media (min-width: 600px) {
+  .ala-toast {
+    margin: 10px auto 0;
+  }
+}

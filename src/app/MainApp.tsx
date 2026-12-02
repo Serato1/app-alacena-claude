@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { AVATARS, C, PROFILE_KEY, type Profile } from "../lib/alacena";
 import { loadSoundPref, play, setSoundPref, vibrate } from "../lib/sound";
@@ -13,7 +13,7 @@ import { Actividad, Deseos, Mascotas } from "./tabs/Hogar";
 import { Assistant } from "./Assistant";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
-type MoreView = null | "mascotas" | "deseos" | "actividad";
+type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -30,6 +30,41 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [soundOn, setSoundOn] = useState(true);
 
   useEffect(() => setSoundOn(loadSoundPref()), []);
+
+  // Aviso de recordatorios al llegar su hora (mientras la app está abierta).
+  const [dueToast, setDueToast] = useState<string | null>(null);
+  const remindersRef = useRef(data.reminders);
+  remindersRef.current = data.reminders;
+  useEffect(() => {
+    const key = `alacena-notified:${householdId}`;
+    const check = () => {
+      let seen: string[] = [];
+      try {
+        seen = JSON.parse(localStorage.getItem(key) ?? "[]");
+      } catch {
+        /* ignorar */
+      }
+      const due = remindersRef.current.filter((r) => !r.done && r.dueAt !== null && r.dueAt <= Date.now() && r.dueAt > Date.now() - 864e5 && !seen.includes(r.id));
+      if (!due.length) return;
+      const text = due.map((r) => r.text).join(" · ");
+      setDueToast(text);
+      play("feed");
+      vibrate(200);
+      try {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification("⏰ Mi Alacena", { body: text, icon: "/icons/icon-192.png" });
+      } catch {
+        /* algunos teléfonos solo permiten avisos desde el service worker */
+      }
+      try {
+        localStorage.setItem(key, JSON.stringify([...seen, ...due.map((r) => r.id)].slice(-200)));
+      } catch {
+        /* ignorar */
+      }
+    };
+    check();
+    const t = window.setInterval(check, 30000);
+    return () => window.clearInterval(t);
+  }, [householdId]);
   useEffect(() => {
     try {
       const raw = localStorage.getItem(profileKey);
@@ -99,7 +134,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const active = ui.households.find((h) => h.id === ui.activeId);
 
   let content: ReactNode;
-  if (tab === "inicio") content = <Inicio data={data} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} />;
+  if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} />;
   else if (tab === "lista")
     content = (
       <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
@@ -146,6 +181,32 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <Actividad data={data} />
       </Page>
     );
+  else if (more === "ia")
+    content = (
+      <Page title="Asistente con IA" subtitle="Gratis con una clave de Google Gemini (sin tarjeta)." onBack={() => setMore(null)}>
+        <div className="ala-menu-group" style={{ padding: 16, fontSize: 14.5, lineHeight: 1.6 }}>
+          <p style={{ margin: "0 0 10px" }}>
+            Con la IA, el asistente entiende cualquier frase o nota de voz, responde preguntas (recetas, consejos, cuánto alcanza algo), crea recordatorios y
+            cambia tus listas.
+          </p>
+          <ol style={{ margin: 0, paddingLeft: 20 }}>
+            <li>
+              Entra a <b>aistudio.google.com/apikey</b> con tu cuenta de Google y toca <b>“Create API key”</b>. Es gratis.
+            </li>
+            <li>Copia la clave (no la compartas por chat).</li>
+            <li>
+              En Netlify: <b>mi-alacena-app → Project configuration → Environment variables → Add a variable</b>. Key: <code>GEMINI_API_KEY</code>, Value: tu
+              clave.
+            </li>
+            <li>Vuelve a publicar la app (Deploys → Trigger deploy) y listo.</li>
+          </ol>
+          <p style={{ margin: "10px 0 0", color: C.textMuted, fontSize: 13 }}>
+            El plan gratuito de Google tiene un límite diario de uso, suficiente para una familia. Los mensajes al asistente se envían a Google para
+            procesarlos.
+          </p>
+        </div>
+      </Page>
+    );
   else
     content = (
       <Page title="Más" subtitle={active ? `Hogar: ${active.name}` : undefined}>
@@ -153,6 +214,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
           <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
           <MenuItem icon="📋" title="Actividad del hogar" desc="Últimos movimientos" onClick={() => setMore("actividad")} />
+          <MenuItem icon="✨" title="Asistente con IA" desc="Cómo activarlo gratis" onClick={() => setMore("ia")} />
         </MenuGroup>
         <MenuGroup>
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
@@ -199,6 +261,16 @@ export function MainApp({ householdId, session }: { householdId: string; session
           {error}
           <button className="ha-small" onClick={() => void retry()}>
             Reintentar
+          </button>
+        </div>
+      )}
+
+      {dueToast && (
+        <div className="ala-toast" role="alert">
+          <span style={{ fontSize: 20 }}>⏰</span>
+          <span style={{ flex: 1 }}>{dueToast}</span>
+          <button className="ala-icon-btn" aria-label="Cerrar aviso" onClick={() => setDueToast(null)}>
+            ✕
           </button>
         </div>
       )}

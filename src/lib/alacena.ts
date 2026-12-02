@@ -228,6 +228,7 @@ export type ActivityItem = {
   text: string;
   time: number;
 };
+export type Reminder = { id: string; text: string; dueAt: number | null; done: boolean; addedBy: string | null; createdAt: number };
 export type AlacenaData = {
   pantry: PantryItem[];
   shopping: ShoppingItem[];
@@ -235,8 +236,9 @@ export type AlacenaData = {
   wishlist: WishItem[];
   pets: PetItem[];
   activity: ActivityItem[];
+  reminders: Reminder[];
 };
-export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [] };
+export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [] };
 
 // ---------- Categoría automática según el nombre ----------
 const CATEGORY_WORDS: Array<[RegExp, string, string]> = [

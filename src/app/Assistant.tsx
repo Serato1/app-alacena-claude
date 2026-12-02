@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { C, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
+import { buildContext, localNowISO, runActions, type AIAction } from "../lib/aiActions";
 import { buscarPrecios } from "../lib/api";
 import { play, vibrate } from "../lib/sound";
 
 type Msg = { from: "user" | "bot"; text: string; chips?: string[] };
+type AIStatus = { ai: boolean; voice: boolean } | null;
 
-// Reconocimiento de voz del navegador (gratis, lo procesa el propio teléfono o navegador).
+// Reconocimiento de voz del navegador (gratis, lo procesa el teléfono o el navegador).
 type SpeechRec = {
   lang: string;
   interimResults: boolean;
@@ -26,163 +28,309 @@ function getSpeech(): (new () => SpeechRec) | null {
 const describe = (i: ParsedItem) => (i.qty !== 1 || i.unit !== "unid" ? `${i.qty} ${i.unit} de ${i.name.toLowerCase()}` : i.name.toLowerCase());
 const joinY = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} y ${xs[xs.length - 1]}` : xs.join(""));
 
+const blobToBase64 = (b: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
+    r.onerror = reject;
+    r.readAsDataURL(b);
+  });
+
 export function Assistant({ data, actions, onClose }: { data: AlacenaData; actions: Actions; onClose: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([
     {
       from: "bot",
       text: "¡Hola! Soy tu asistente de la alacena. Escríbeme o toca 🎤 y dime qué necesitas.",
-      chips: ["¿Qué me falta?", "Agrega leche y pan", "¿Cuánto llevo?", "Ayuda"],
+      chips: ["¿Qué me falta?", "¿Qué cocino hoy?", "Recuérdame comprar pan mañana", "Ayuda"],
     },
   ]);
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<AIStatus>(null);
   const recRef = useRef<SpeechRec | null>(null);
+  const mediaRef = useRef<MediaRecorder | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
+  const lastItemRef = useRef<string | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs]);
+  }, [msgs, busy]);
   useEffect(() => {
-    return () => recRef.current?.stop();
+    fetch("/api/asistente")
+      .then((r) => (r.ok ? r.json() : { ai: false, voice: false }))
+      .then((j: AIStatus) => setStatus(j ?? { ai: false, voice: false }))
+      .catch(() => setStatus({ ai: false, voice: false }));
+    return () => {
+      recRef.current?.stop();
+      if (mediaRef.current?.state === "recording") mediaRef.current.stop();
+    };
   }, []);
 
   const say = (m: Msg) => setMsgs((x) => [...x, m]);
 
-  async function handle(input: string) {
+  // ------------------------------------------------ Con IA
+  async function askAI(q: string, audio?: { mimeType: string; data: string }): Promise<boolean> {
+    const history = [...msgsRef.current, { from: "user" as const, text: q }]
+      .slice(-12)
+      .map((m) => ({ role: m.from === "user" ? "user" : "assistant", text: m.text }));
+    let res: Response;
+    try {
+      res = await fetch("/api/asistente", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio }),
+      });
+    } catch {
+      return false;
+    }
+    if (res.status === 501) {
+      setStatus({ ai: false, voice: false });
+      return false;
+    }
+    if (res.status === 429) {
+      say({ from: "bot", text: "Usé mucho la IA en poco rato 😅 Espera un minuto. Mientras tanto te respondo en modo básico." });
+      return false;
+    }
+    if (!res.ok) return false;
+    const out = (await res.json()) as { reply: string; transcript?: string; actions: AIAction[] };
+    if (audio && out.transcript) {
+      setMsgs((x) => {
+        const copy = [...x];
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].from === "user") {
+            copy[i] = { ...copy[i], text: `🎤 ${out.transcript}` };
+            break;
+          }
+        }
+        return copy;
+      });
+    }
+    const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions) : [];
+    if (out.actions?.length) {
+      play("add");
+      vibrate(12);
+    }
+    say({ from: "bot", text: out.reply + (problems.length ? `\n(Ojo: ${problems.join("; ")}.)` : "") });
+    return true;
+  }
+
+  // ------------------------------------------------ Modo básico (sin IA)
+  async function basic(q: string) {
+    const d = dataRef.current;
+    const intent = parseIntent(q);
+    switch (intent.kind) {
+      case "greet":
+        say({ from: "bot", text: "¡Hola! ¿Qué agregamos hoy?", chips: ["¿Qué me falta?", "Ayuda"] });
+        break;
+      case "help":
+        say({ from: "bot", text: HELP });
+        break;
+      case "add": {
+        for (const it of intent.items) {
+          if (intent.target === "shopping") {
+            const existing = findByName(d.shopping, it.name);
+            if (existing) await actions.updateShopping(existing.id, { qty: +(existing.qty + it.qty).toFixed(2) });
+            else await actions.addShopping(it.name, it.qty, it.unit, 0, "Otros");
+          } else if (intent.target === "pantry") {
+            const existing = findByName(d.pantry, it.name);
+            const unit = ({ gr: "g", lt: "L" } as Record<string, string>)[it.unit] ?? it.unit;
+            if (existing) await actions.changePantryQty(existing, it.qty);
+            else await actions.addPantry(it.name, it.qty, unit, "Otros");
+          } else {
+            await actions.addWish(it.name, "", 0, "");
+          }
+        }
+        lastItemRef.current = intent.items[intent.items.length - 1]?.name ?? null;
+        const where = intent.target === "shopping" ? "la lista de compras" : intent.target === "pantry" ? "la despensa" : "tus deseos";
+        play("add");
+        vibrate(12);
+        say({ from: "bot", text: `Listo ✅ Agregué ${joinY(intent.items.map(describe))} a ${where}.` });
+        break;
+      }
+      case "update": {
+        const name = intent.name ?? lastItemRef.current;
+        const inList = name ? findByName(d.shopping, name) : undefined;
+        const inPantry = !inList && name ? findByName(d.pantry, name) : undefined;
+        if (!inList && !inPantry) {
+          say({ from: "bot", text: name ? `No encontré “${name}” en la lista ni en la despensa.` : "¿Qué producto quieres cambiar? Ej: “cámbiame la carne a 600 gr”." });
+          break;
+        }
+        if (inList) {
+          await actions.updateShopping(inList.id, {
+            ...(intent.qty ? { qty: intent.qty } : {}),
+            ...(intent.unit ? { unit: intent.unit } : {}),
+            ...(intent.price !== undefined ? { price: intent.price } : {}),
+          });
+        } else if (inPantry) {
+          const unit = intent.unit ? (({ gr: "g", lt: "L" } as Record<string, string>)[intent.unit] ?? intent.unit) : undefined;
+          await actions.updatePantry(inPantry.id, { ...(intent.qty !== undefined ? { qty: intent.qty } : {}), ...(unit ? { unit } : {}) });
+        }
+        const item = (inList ?? inPantry)!;
+        lastItemRef.current = item.name;
+        play("pop");
+        say({
+          from: "bot",
+          text: `Listo ✅ ${item.name}: ${intent.price !== undefined ? `precio ${money(intent.price)}` : `${intent.qty} ${intent.unit ?? item.unit}`}.`,
+        });
+        break;
+      }
+      case "remove": {
+        const list = intent.target === "shopping" ? d.shopping : intent.target === "pantry" ? d.pantry : d.wishlist;
+        const done: string[] = [];
+        const missing: string[] = [];
+        for (const n of intent.names) {
+          const item = findByName(list as Array<{ id: string; name: string }>, n);
+          if (!item) {
+            missing.push(n);
+            continue;
+          }
+          if (intent.target === "shopping") await actions.removeShopping(item as (typeof d.shopping)[number]);
+          else if (intent.target === "pantry") await actions.removePantry(item as (typeof d.pantry)[number]);
+          else await actions.removeWish(item as (typeof d.wishlist)[number]);
+          done.push(item.name);
+        }
+        play(done.length ? "delete" : "error");
+        say({ from: "bot", text: [done.length ? `Quité ${joinY(done)}.` : "", missing.length ? `No encontré ${joinY(missing)}.` : ""].filter(Boolean).join(" ") });
+        break;
+      }
+      case "bought": {
+        const done: string[] = [];
+        const missing: string[] = [];
+        for (const n of intent.names) {
+          const item = findByName(d.shopping, n);
+          if (item) {
+            await actions.markBought(item);
+            done.push(item.name);
+          } else missing.push(n);
+        }
+        play(done.length ? "pop" : "error");
+        say({
+          from: "bot",
+          text: [
+            done.length ? `¡Bien! Pasé ${joinY(done)} a la despensa 🥫.` : "",
+            missing.length ? `${joinY(missing)} no estaba en la lista. Si quieres guardarlo en la despensa di "agrega ${missing[0].toLowerCase()} a la despensa".` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        });
+        break;
+      }
+      case "have":
+        say({ from: "bot", text: intent.names.map((n) => haveAnswer(n, d)).join("\n") });
+        break;
+      case "suggest": {
+        const s = suggestions(d);
+        say(
+          s.length
+            ? { from: "bot", text: `Esto se está acabando:\n• ${s.join("\n• ")}`, chips: s.slice(0, 3).map((x) => `Agrega ${x.replace(/\s*\(.*$/, "").toLowerCase()}`) }
+            : { from: "bot", text: "Todo bien surtido 👌 No veo nada por acabarse." },
+        );
+        break;
+      }
+      case "total":
+        say({ from: "bot", text: totalAnswer(d) });
+        break;
+      case "price": {
+        try {
+          const r = await buscarPrecios(intent.name);
+          const best = r.quotes.slice(0, 3);
+          say(
+            best.length
+              ? {
+                  from: "bot",
+                  text: `Precios de ${intent.name}:\n${best.map((b) => `• ${b.store}: ${money(b.price)} (${b.productName})`).join("\n")}`,
+                  chips: [`Agrega ${intent.name.toLowerCase()}`],
+                }
+              : { from: "bot", text: r.error ?? "No encontré precios ahora." },
+          );
+        } catch {
+          say({ from: "bot", text: "No pude consultar los precios ahora. Revisa tu conexión." });
+        }
+        break;
+      }
+      default:
+        play("error");
+        say({
+          from: "bot",
+          text: status?.ai
+            ? "No pude responder ahora. Intenta de nuevo en un momento."
+            : "En modo básico entiendo órdenes como “agrega 2 kilos de arroz”, “cámbiame la carne a 600 gr”, “¿tengo huevos?” o “¿qué me falta?”. Para preguntas libres y recordatorios hay que activar la IA gratuita.",
+          chips: ["Ayuda"],
+        });
+    }
+  }
+
+  async function handle(input: string, audio?: { mimeType: string; data: string }) {
     const q = input.trim();
-    if (!q) return;
-    say({ from: "user", text: q });
+    if (!q && !audio) return;
+    say({ from: "user", text: audio ? "🎤 Nota de voz…" : q });
     setText("");
     setBusy(true);
     try {
-      const d = dataRef.current;
-      const intent = parseIntent(q);
-      switch (intent.kind) {
-        case "greet":
-          say({ from: "bot", text: "¡Hola! ¿Qué agregamos hoy?", chips: ["¿Qué me falta?", "Ayuda"] });
-          break;
-        case "help":
-          say({ from: "bot", text: HELP });
-          break;
-        case "add": {
-          for (const it of intent.items) {
-            if (intent.target === "shopping") {
-              const existing = findByName(d.shopping, it.name);
-              if (existing) await actions.updateShopping(existing.id, { qty: +(existing.qty + it.qty).toFixed(2) });
-              else await actions.addShopping(it.name, it.qty, it.unit, 0, "Otros");
-            } else if (intent.target === "pantry") {
-              const existing = findByName(d.pantry, it.name);
-              const unit = { gr: "g", lt: "L" }[it.unit] ?? it.unit;
-              if (existing) await actions.changePantryQty(existing, it.qty);
-              else await actions.addPantry(it.name, it.qty, unit, "Otros");
-            } else {
-              await actions.addWish(it.name, "", 0, "");
-            }
-          }
-          const where = intent.target === "shopping" ? "la lista de compras" : intent.target === "pantry" ? "la despensa" : "tus deseos";
-          play("add");
-          vibrate(12);
-          say({ from: "bot", text: `Listo ✅ Agregué ${joinY(intent.items.map(describe))} a ${where}.` });
-          break;
-        }
-        case "remove": {
-          const list = intent.target === "shopping" ? d.shopping : intent.target === "pantry" ? d.pantry : d.wishlist;
-          const done: string[] = [];
-          const missing: string[] = [];
-          for (const n of intent.names) {
-            const item = findByName(list as Array<{ id: string; name: string }>, n);
-            if (!item) {
-              missing.push(n);
-              continue;
-            }
-            if (intent.target === "shopping") await actions.removeShopping(item as (typeof d.shopping)[number]);
-            else if (intent.target === "pantry") await actions.removePantry(item as (typeof d.pantry)[number]);
-            else await actions.removeWish(item as (typeof d.wishlist)[number]);
-            done.push(item.name);
-          }
-          play(done.length ? "delete" : "error");
-          say({
-            from: "bot",
-            text: [done.length ? `Quité ${done.join(", ")}.` : "", missing.length ? `No encontré ${missing.join(", ")}.` : ""].filter(Boolean).join(" "),
-          });
-          break;
-        }
-        case "bought": {
-          const done: string[] = [];
-          const missing: string[] = [];
-          for (const n of intent.names) {
-            const item = findByName(d.shopping, n);
-            if (item) {
-              await actions.markBought(item);
-              done.push(item.name);
-            } else missing.push(n);
-          }
-          play(done.length ? "pop" : "error");
-          say({
-            from: "bot",
-            text: [
-              done.length ? `¡Bien! Pasé ${done.join(", ")} a la despensa 🥫.` : "",
-              missing.length ? `${missing.join(", ")} no estaba en la lista. Si quieres guardarlo en la despensa di "agrega ${missing[0].toLowerCase()} a la despensa".` : "",
-            ]
-              .filter(Boolean)
-              .join(" "),
-          });
-          break;
-        }
-        case "have":
-          say({ from: "bot", text: intent.names.map((n) => haveAnswer(n, d)).join("\n") });
-          break;
-        case "suggest": {
-          const s = suggestions(d);
-          say(
-            s.length
-              ? { from: "bot", text: `Esto se está acabando:\n• ${s.join("\n• ")}`, chips: s.slice(0, 3).map((x) => `Agrega ${x.replace(/\s*\(.*$/, "").toLowerCase()}`) }
-              : { from: "bot", text: "Todo bien surtido 👌 No veo nada por acabarse." },
-          );
-          break;
-        }
-        case "total":
-          say({ from: "bot", text: totalAnswer(d) });
-          break;
-        case "price": {
-          say({ from: "bot", text: `Buscando precios de ${intent.name}…` });
-          try {
-            const r = await buscarPrecios(intent.name);
-            const best = r.quotes.slice(0, 3);
-            say(
-              best.length
-                ? {
-                    from: "bot",
-                    text: `Precios de ${intent.name}:\n${best.map((b) => `• ${b.store}: ${money(b.price)} (${b.productName})`).join("\n")}`,
-                    chips: [`Agrega ${intent.name.toLowerCase()}`],
-                  }
-                : { from: "bot", text: r.error ?? "No encontré precios ahora." },
-            );
-          } catch {
-            say({ from: "bot", text: "No pude consultar los precios ahora. Revisa tu conexión." });
-          }
-          break;
-        }
-        default:
-          play("error");
-          say({
-            from: "bot",
-            text: "No te entendí 😅 Prueba con algo como “agrega 2 kilos de arroz”, “¿tengo huevos?” o “¿qué me falta?”.",
-            chips: ["Ayuda"],
-          });
+      if (status?.ai) {
+        const ok = await askAI(q, audio);
+        if (ok) return;
       }
+      if (audio) {
+        say({ from: "bot", text: "No pude escuchar la nota de voz ahora. Escríbemelo, por favor." });
+        return;
+      }
+      await basic(q);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function recordAudio() {
+    if (mediaRef.current?.state === "recording") {
+      mediaRef.current.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) ?? "";
+      const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setListening(false);
+        const mime = (rec.mimeType || type || "audio/webm").split(";")[0];
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size < 1000) return;
+        if (blob.size > 4_000_000) {
+          say({ from: "bot", text: "La nota de voz es muy larga. Intenta con algo más corto." });
+          return;
+        }
+        void handle("", { mimeType: mime, data: await blobToBase64(blob) });
+      };
+      mediaRef.current = rec;
+      rec.start();
+      setListening(true);
+      play("tap");
+      setTimeout(() => {
+        if (rec.state === "recording") rec.stop();
+      }, 30000);
+    } catch {
+      say({ from: "bot", text: "Necesito permiso para usar el micrófono. Actívalo en el navegador." });
     }
   }
 
   function toggleMic() {
     const Speech = getSpeech();
     if (!Speech) {
-      say({ from: "bot", text: "Tu navegador no permite dictar por voz. En el teclado del celular puedes tocar el micrófono 🎤 para dictar igual." });
+      if (status?.voice && typeof MediaRecorder !== "undefined") {
+        void recordAudio();
+        return;
+      }
+      say({ from: "bot", text: "Tu navegador no permite dictar aquí. Toca el micrófono 🎤 del teclado del celular para dictar igual." });
       return;
     }
     if (listening) {
@@ -224,7 +372,9 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
           <span style={{ fontSize: 22 }}>✨</span>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 800, fontSize: 16 }}>Asistente</div>
-            <div style={{ fontSize: 12, color: C.textMuted }}>Escribe o dicta lo que necesitas</div>
+            <div style={{ fontSize: 12, color: C.textMuted }}>
+              {status === null ? "Conectando…" : status.ai ? "Con IA · entiende lo que le digas" : "Modo básico · órdenes simples"}
+            </div>
           </div>
           <button onClick={onClose} aria-label="Cerrar" className="ala-icon-btn">
             ✕
@@ -260,6 +410,11 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
               )}
             </div>
           ))}
+          {busy && (
+            <div style={{ alignSelf: "flex-start", fontSize: 13, color: C.textMuted, padding: "6px 4px" }} className="ala-pulse">
+              Pensando…
+            </div>
+          )}
           <div ref={endRef} />
         </div>
         <form
@@ -269,12 +424,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
           }}
           style={{ display: "flex", gap: 8, padding: "10px 12px calc(10px + env(safe-area-inset-bottom))", borderTop: `1px solid ${C.border}` }}
         >
-          <button
-            type="button"
-            onClick={toggleMic}
-            aria-label={listening ? "Detener dictado" : "Dictar por voz"}
-            className={listening ? "ala-mic is-on" : "ala-mic"}
-          >
+          <button type="button" onClick={toggleMic} aria-label={listening ? "Detener" : "Hablar"} className={listening ? "ala-mic is-on" : "ala-mic"} disabled={busy}>
             {listening ? "■" : "🎤"}
           </button>
           <input
@@ -282,7 +432,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
             style={{ flex: 1, borderRadius: 999 }}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={listening ? "Te escucho…" : "Ej: agrega 2 kilos de arroz"}
+            placeholder={listening ? "Te escucho… toca ■ para terminar" : "Escribe lo que necesites…"}
             aria-label="Mensaje para el asistente"
           />
           <button type="submit" disabled={!text.trim() || busy} className="ala-send" aria-label="Enviar">

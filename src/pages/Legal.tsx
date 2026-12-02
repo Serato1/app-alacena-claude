@@ -107,6 +107,10 @@ export function Privacidad() {
               ocurra, agrega los productos escribiendo su nombre.
             </>,
             <>
+              <b>Asistente con IA (Google Gemini)</b> — si está activado, lo que le escribes o dictas al asistente y un resumen de los productos y
+              recordatorios de tu hogar se envían a Google para generar la respuesta. No se envía tu correo ni tu nombre.
+            </>,
+            <>
               <b>Open Food Facts</b> — si escaneas un código de barras, ese código se consulta en esta base de datos abierta para obtener el
               nombre del producto.
             </>,

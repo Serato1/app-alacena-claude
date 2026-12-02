@@ -1,4 +1,5 @@
-import { C, CATEGORY_COLORS, money, timeAgo, type AlacenaData, type PantryItem } from "../../lib/alacena";
+import { C, CATEGORY_COLORS, money, timeAgo, type AlacenaData, type PantryItem, type Reminder } from "../../lib/alacena";
+import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
 import type { Tab } from "../MainApp";
 
@@ -14,7 +15,7 @@ const label = {
 
 type Go = (t: Tab, sub?: "mascotas" | "deseos" | "actividad" | null) => void;
 
-export function Inicio({ data, profileName, onGo, onAssistant }: { data: AlacenaData; profileName: string | null; onGo: Go; onAssistant: () => void }) {
+export function Inicio({ data, actions, profileName, onGo, onAssistant }: { data: AlacenaData; actions: Actions; profileName: string | null; onGo: Go; onAssistant: () => void }) {
   const low = data.pantry.filter((p) => p.qty <= LOW_STOCK).sort((a, b) => a.qty - b.qty);
   const total = data.shopping.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
   const noPrice = data.shopping.filter((i) => !i.price).length;
@@ -40,6 +41,8 @@ export function Inicio({ data, profileName, onGo, onAssistant }: { data: Alacena
       </div>
 
 
+
+      <Reminders data={data} actions={actions} onAssistant={onAssistant} />
 
       <section className="ala-card" style={panel}>
         <div style={label}>Se está acabando</div>
@@ -165,5 +168,69 @@ function ActionTile({ icon, title, desc, color, bg, onClick }: { icon: string; t
       <span style={{ fontWeight: 800, fontSize: 15, color }}>{title}</span>
       <span style={{ fontSize: 12.5, color: C.textMuted }}>{desc}</span>
     </button>
+  );
+}
+
+function whenText(ms: number) {
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const tomorrow = new Date(now.getTime() + 864e5).toDateString() === d.toDateString();
+  const hour = d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return `hoy ${hour}`;
+  if (tomorrow) return `mañana ${hour}`;
+  return `${d.toLocaleDateString("es-CL", { weekday: "short", day: "numeric", month: "short" })} ${hour}`;
+}
+
+function Reminders({ data, actions, onAssistant }: { data: AlacenaData; actions: Actions; onAssistant: () => void }) {
+  const pending = data.reminders
+    .filter((r) => !r.done)
+    .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
+  const canNotify = typeof Notification !== "undefined";
+  if (!pending.length) {
+    return (
+      <button className="ala-press ala-hint-card" onClick={onAssistant}>
+        ⏰ <span>Crea recordatorios con el asistente: “recuérdame comprar pan mañana a las 10”.</span>
+      </button>
+    );
+  }
+  return (
+    <section className="ala-card" style={panel}>
+      <div style={{ ...label, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span>⏰ Recordatorios</span>
+        {canNotify && Notification.permission === "default" && (
+          <button className="ala-link" style={{ color: C.green, textTransform: "none", letterSpacing: 0 }} onClick={() => void Notification.requestPermission()}>
+            Activar avisos
+          </button>
+        )}
+      </div>
+      {pending.slice(0, 6).map((r: Reminder) => {
+        const overdue = r.dueAt !== null && r.dueAt < Date.now();
+        return (
+          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${C.bg}` }}>
+            <button
+              className="ala-press"
+              aria-label={`Marcar “${r.text}” como hecho`}
+              onClick={() => void actions.toggleReminder(r)}
+              style={{ width: 24, height: 24, borderRadius: "50%", border: `2px solid ${C.green}`, background: "transparent", cursor: "pointer", flexShrink: 0 }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 600 }}>{r.text}</div>
+              <div style={{ fontSize: 12, color: overdue ? C.red : C.textMuted }}>
+                {r.dueAt ? (overdue ? `Vencido · ${whenText(r.dueAt)}` : whenText(r.dueAt)) : "Sin fecha"}
+                {r.addedBy ? ` · ${r.addedBy}` : ""}
+              </div>
+            </div>
+            <button
+              aria-label={`Borrar “${r.text}”`}
+              onClick={() => void actions.removeReminder(r)}
+              style={{ border: "none", background: "transparent", color: C.textMuted, fontSize: 15, cursor: "pointer" }}
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })}
+    </section>
   );
 }
