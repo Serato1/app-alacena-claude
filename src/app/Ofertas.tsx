@@ -465,7 +465,7 @@ function InterestsEditor({ prefs, onSave, onCancel }: { prefs: Prefs; onSave: (i
       <div style={{ fontSize: 12.5, color: C.textMuted, margin: "3px 0 10px" }}>
         Elige temas y verás primero esas ofertas (“Para ti”). Lo comparte todo tu hogar. Tecnología y electro incluyen ofertas de SoloTodo.
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
         {INTERESTS.map((i) => {
           const on = sel.includes(i.key);
           return (
@@ -480,20 +480,20 @@ function InterestsEditor({ prefs, onSave, onCancel }: { prefs: Prefs; onSave: (i
               style={{
                 display: "flex",
                 alignItems: "center",
-                gap: 8,
-                padding: "10px 10px",
+                gap: 6,
+                padding: "10px 8px",
                 borderRadius: 12,
                 border: `1.5px solid ${on ? C.green : C.border}`,
                 background: on ? C.greenSoft : C.inputBg,
                 color: C.text,
-                fontSize: 13,
+                fontSize: 12.5,
                 fontWeight: 700,
                 textAlign: "left",
                 cursor: "pointer",
               }}
             >
               <span style={{ fontSize: 18 }}>{i.icon}</span>
-              <span style={{ flex: 1 }}>{i.label}</span>
+              <span lang="es" style={{ flex: 1, minWidth: 0, hyphens: "auto", WebkitHyphens: "auto", overflowWrap: "break-word" }}>{i.label}</span>
               {on && <span style={{ color: C.green }}>✓</span>}
             </button>
           );
@@ -508,7 +508,7 @@ function InterestsEditor({ prefs, onSave, onCancel }: { prefs: Prefs; onSave: (i
         }}
         style={{ display: "flex", gap: 8 }}
       >
-        <input className="ala-input" placeholder="Escribe y toca Agregar" aria-label="Marca o producto de interés" value={word} onChange={(e) => setWord(e.target.value)} style={{ flex: 1 }} />
+        <input className="ala-input" placeholder="Escribe y toca Agregar" aria-label="Marca o producto de interés" value={word} onChange={(e) => setWord(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
         <button type="submit" className="ala-press" style={{ border: "none", background: C.blueSoft, color: C.blue, borderRadius: 12, padding: "0 12px", fontWeight: 800, cursor: "pointer" }}>
           Agregar
         </button>

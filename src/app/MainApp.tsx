@@ -16,8 +16,8 @@ import { NotifyButton, ThemeRow } from "./Settings";
 import { Ofertas, useNewOffersCount } from "./Ofertas";
 import { Seguimiento } from "./Seguimiento";
 
-export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "ofertas" | "seguimiento";
+export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "mas";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -168,9 +168,9 @@ export function MainApp({ householdId, session }: { householdId: string; session
         </div>
       </Page>
     );
-  else if (more === "ofertas")
+  else if (tab === "ofertas")
     content = (
-      <Page title="Ofertas" subtitle="Descuentos de internet, actualizados solos." onBack={() => setMore(null)}>
+      <Page title="Ofertas" subtitle="Descuentos de internet, elegidos para tu hogar.">
         <Ofertas data={data} actions={actions} />
       </Page>
     );
@@ -234,12 +234,6 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={active ? `Hogar: ${active.name}` : undefined}>
         <MenuGroup>
-          <MenuItem
-            icon="🔥"
-            title="Ofertas"
-            desc={newOffers > 0 ? `${newOffers} nuevas desde tu última visita` : "Descuentos Rata, Knasta y más tiendas"}
-            onClick={() => setMore("ofertas")}
-          />
           <MenuItem
             icon="📈"
             title="Seguimiento de precios"
@@ -321,7 +315,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
         ✨
       </button>
 
-      <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, mas: newOffers }} />
+      <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
       {assistant && <Assistant data={data} actions={actions} onClose={() => setAssistant(false)} />}
       {homeMenu && (
@@ -471,16 +465,17 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "lista", label: "Lista", icon: "🛒" },
   { id: "despensa", label: "Despensa", icon: "🥫" },
   { id: "precios", label: "Precios", icon: "💲" },
+  { id: "ofertas", label: "Ofertas", icon: "🔥" },
   { id: "mas", label: "Más", icon: "☰" },
 ];
 
-function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; counts: { lista: number; mas: number } }) {
+function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; counts: { lista: number; ofertas: number } }) {
   return (
     <nav aria-label="Secciones" className="ala-tabbar">
       <div className="ala-tabbar-inner">
         {TABS.map((t) => {
           const active = tab === t.id;
-          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : t.id === "mas" && counts.mas > 0 && tab !== "mas" ? counts.mas : null;
+          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : t.id === "ofertas" && counts.ofertas > 0 && tab !== "ofertas" ? counts.ofertas : null;
           return (
             <button
               className={`ala-tab ala-press${active ? " is-active" : ""}`}

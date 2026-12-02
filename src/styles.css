@@ -1125,3 +1125,9 @@ a {
   border-radius: 6px;
   padding: 2px 7px;
 }
+
+/* Seis pestañas: etiquetas un poco más compactas en pantallas angostas */
+@media (max-width: 380px) {
+  .ala-tab-label { font-size: 10.5px; }
+  .ala-tab-icon { font-size: 19px; }
+}

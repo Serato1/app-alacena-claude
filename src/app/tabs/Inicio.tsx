@@ -54,7 +54,7 @@ export function Inicio({
         <ActionTile icon="💲" title="Precios" desc="Comparar supermercados" color={C.gold} bg={C.goldSoft} onClick={() => onGo("precios")} />
         <ActionTile icon="✨" title="Asistente" desc="Escribe o habla" color={C.clay} bg={C.claySoft} onClick={onAssistant} />
       </div>
-      <button className="ala-offers-banner ala-press" onClick={() => onGo("mas", "ofertas")}>
+      <button className="ala-offers-banner ala-press" onClick={() => onGo("ofertas")}>
         <span style={{ fontSize: 24 }}>🔥</span>
         <span style={{ flex: 1, textAlign: "left" }}>
           <span style={{ display: "block", fontWeight: 800, fontSize: 15 }}>Ofertas de hoy</span>
