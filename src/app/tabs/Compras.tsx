@@ -214,13 +214,25 @@ export function Lista({ data, actions }: Props) {
         </div>
       )}
 
+      <Habituales data={data} actions={actions} onAdded={(n) => setNotice(`Agregado: ${n}`)} />
+
       {data.shopping.length > 0 && (
-        <button
-          className="ala-press ala-super-btn"
-          onClick={() => setSuperMode(true)}
-        >
-          🛒 Voy al súper · modo compra
-        </button>
+        <div style={{ display: "flex", gap: 8, alignItems: "stretch", marginTop: 12 }}>
+          <button
+            className="ala-press ala-super-btn"
+            style={{ flex: 1, margin: 0 }}
+            onClick={() => setSuperMode(true)}
+          >
+            🛒 Voy al súper
+          </button>
+          <button
+            className="ala-press ala-share-btn"
+            onClick={() => void shareList(data)}
+            aria-label="Compartir la lista por WhatsApp"
+          >
+            📤 Compartir
+          </button>
+        </div>
       )}
       {superMode && (
         <SuperMode
@@ -1861,4 +1873,127 @@ export function Donde({ data }: { data: AlacenaData }) {
       )}
     </div>
   );
+}
+
+// ---------------------------------------------------------------- Habituales (un toque para agregar)
+const STAPLES = ["Pan", "Leche", "Huevos", "Arroz", "Tomates", "Plátanos", "Papel higiénico", "Aceite", "Café", "Pollo", "Fideos", "Azúcar"];
+const CAT_ICON: Record<string, string> = {
+  Carne: "🥩",
+  Pollo: "🍗",
+  Pescado: "🐟",
+  Embutidos: "🥓",
+  "Arroz y granos": "🍚",
+  "Frutas y verduras": "🥬",
+  Lácteos: "🥛",
+  Enlatados: "🥫",
+  Snacks: "🍪",
+  Bebidas: "🥤",
+  Limpieza: "🧽",
+  Otros: "🛍️",
+};
+
+const NAME_ICON: Array<[RegExp, string]> = [
+  [/\bpan\b|marraqueta|hallulla/, "🍞"],
+  [/huevo/, "🥚"],
+  [/leche/, "🥛"],
+  [/yogur/, "🥣"],
+  [/queso/, "🧀"],
+  [/arroz/, "🍚"],
+  [/fideo|pasta|spaghetti/, "🍝"],
+  [/platano|banana/, "🍌"],
+  [/tomate/, "🍅"],
+  [/manzana/, "🍎"],
+  [/palta|aguacate/, "🥑"],
+  [/papa\b|papas\b/, "🥔"],
+  [/cebolla/, "🧅"],
+  [/papel/, "🧻"],
+  [/aceite/, "🫒"],
+  [/cafe/, "☕"],
+  [/te\b|\bté\b/, "🍵"],
+  [/azucar/, "🍬"],
+  [/pollo/, "🍗"],
+  [/carne|posta|vacuno/, "🥩"],
+  [/pescado|salmon|atun/, "🐟"],
+  [/cerveza/, "🍺"],
+  [/vino/, "🍷"],
+  [/agua\b/, "💧"],
+  [/jabon|detergente|lavaloza|cloro/, "🧼"],
+  [/panal/, "👶"],
+];
+function itemIcon(name: string, cat: string): string {
+  const n = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return NAME_ICON.find(([re]) => re.test(n))?.[1] ?? CAT_ICON[cat] ?? "🛍️";
+}
+
+/** Lo que el hogar compra más seguido (y, si aún no hay historial, básicos de la casa). */
+function Habituales({ data, actions, onAdded }: { data: AlacenaData; actions: Actions; onAdded: (name: string) => void }) {
+  const items = useMemo(() => {
+    const count = new Map<string, { name: string; n: number }>();
+    for (const p of data.purchases) {
+      const k = p.name.trim().toLowerCase();
+      const cur = count.get(k);
+      count.set(k, { name: cur?.name ?? p.name.trim(), n: (cur?.n ?? 0) + 1 });
+    }
+    const fromHistory = [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.name);
+    const names = [...fromHistory, ...STAPLES.filter((s) => !count.has(s.toLowerCase()))];
+    return names.filter((n) => !findByName(data.shopping, n)).slice(0, 12);
+  }, [data.purchases, data.shopping]);
+  if (!items.length) return null;
+  return (
+    <div style={{ margin: "12px 0 10px" }}>
+      <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted, marginBottom: 6 }}>
+        {data.purchases.length ? "Tus habituales · un toque para agregar" : "Básicos · un toque para agregar"}
+      </div>
+      <div className="ala-scroll-x" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+        {items.map((n) => {
+          const cat = guessCategory(n).shopping;
+          return (
+            <button
+              key={n}
+              className="ala-press ala-tile"
+              onClick={() => {
+                play("add");
+                vibrate(10);
+                void actions.addShopping(n, 1, "unid", 0, cat);
+                onAdded(n);
+              }}
+            >
+              <span style={{ fontSize: 22 }}>{itemIcon(n, cat)}</span>
+              <span style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>{n}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Compartir lista
+/** Arma la lista como texto ordenado por pasillo y la comparte (WhatsApp u otra app). */
+async function shareList(data: AlacenaData) {
+  play("tap");
+  const lines: string[] = ["🛒 *Lista de compras* (Kasa)", ""];
+  let total = 0;
+  const order = [...SHOPPING_CATEGORIES];
+  const cats = [...new Set(data.shopping.map((i) => (order.includes(i.cat) ? i.cat : "Otros")))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  for (const cat of cats) {
+    lines.push(`${CAT_ICON[cat] ?? "🛍️"} *${cat}*`);
+    for (const i of data.shopping.filter((x) => (order.includes(x.cat) ? x.cat : "Otros") === cat)) {
+      const qty = i.qty !== 1 || i.unit !== "unid" ? ` — ${i.qty} ${i.unit}` : "";
+      lines.push(`▫️ ${i.name}${qty}${i.price ? ` (${money(i.price * i.qty)})` : ""}`);
+      total += (i.price || 0) * i.qty;
+    }
+    lines.push("");
+  }
+  if (total > 0) lines.push(`💰 Total estimado: ${money(total)}`);
+  const text = lines.join("\n").trim();
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: "Lista de compras", text });
+      return;
+    }
+  } catch {
+    return; // la persona canceló
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
 }

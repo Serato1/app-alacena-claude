@@ -15,6 +15,7 @@ import { Gastos } from "./Extras";
 import { NotifyButton, ThemeRow } from "./Settings";
 import { Ofertas, useNewOffersCount } from "./Ofertas";
 import { Seguimiento } from "./Seguimiento";
+import { Tour, tourPending } from "./Tour";
 import { activeCountry, detectCountryOnline, detectedCountry, setActiveCountry } from "../lib/country";
 import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
@@ -32,6 +33,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
   const [assistant, setAssistant] = useState<false | { ask?: string }>(false);
+  const [tour, setTour] = useState(tourPending);
   const [homeMenu, setHomeMenu] = useState(false);
   const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
   // País detectado automáticamente al entrar (por la conexión; si no, la zona horaria del celular).
@@ -263,6 +265,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <MenuItem icon="✨" title="Asistente con IA" desc="Cómo activarlo gratis" onClick={() => setMore("ia")} />
         </MenuGroup>
         <MenuGroup>
+          <MenuItem icon="🎓" title="Cómo usar Kasa" desc="Ver el recorrido de bienvenida" onClick={() => setTour(true)} />
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
           <NotifyButton />
           <ThemeRow />
@@ -333,6 +336,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
 
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
+      {tour && !editingProfile && <Tour name={profile?.name ?? null} onClose={() => setTour(false)} />}
       {assistant && <Assistant data={data} actions={actions} initialAsk={assistant.ask} onClose={() => setAssistant(false)} />}
       {homeMenu && (
         <div className="ala-sheet-backdrop" onClick={() => setHomeMenu(false)}>
