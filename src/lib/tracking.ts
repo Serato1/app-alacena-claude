@@ -1,5 +1,5 @@
 // Análisis del historial de precios de un producto seguido: ¿conviene comprar? ¿podría bajar?
-import type { PricePoint, TrackedProduct } from "./alacena";
+import { money, type PricePoint, type TrackedProduct } from "./alacena";
 
 export type Verdict = "comprar" | "esperar" | "normal" | "nuevo";
 export type Point = { t: number; price: number; fromHint?: boolean };
@@ -22,7 +22,7 @@ export type Analysis = {
   couldDrop: string | null;
 };
 
-const money = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
+
 const dayMs = 86_400_000;
 const dateLabel = (t: number) => new Date(t).toLocaleDateString("es-CL", { day: "numeric", month: "short" });
 const parseDay = (d: string | null) => (d ? new Date(`${d}T12:00:00`).getTime() : null);

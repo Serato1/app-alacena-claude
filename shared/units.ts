@@ -34,6 +34,12 @@ export function parseSize(name: string): Size | null {
   return null;
 }
 
+/** Formato de dinero para las etiquetas de precio por unidad (la app lo ajusta según el país). */
+let unitMoney: ((n: number) => string) | null = null;
+export function setUnitMoney(fn: ((n: number) => string) | null) {
+  unitMoney = fn;
+}
+
 /** Precio por kilo/litro/unidad, ej. { value: 1190, label: "$1.190/L" } */
 export function unitPrice(price: number, name: string): { value: number; base: Size["base"]; label: string } | null {
   const s = parseSize(name);
@@ -42,7 +48,7 @@ export function unitPrice(price: number, name: string): { value: number; base: S
   const value = Math.round(exact);
   // Precios por metro son pequeños (papel: ~$10/m): se muestran con un decimal.
   const shown = exact < 100 ? exact.toLocaleString("es-CL", { maximumFractionDigits: 1 }) : value.toLocaleString("es-CL");
-  return { value, base: s.base, label: `$${shown}/${s.base}` };
+  return { value, base: s.base, label: `${unitMoney ? unitMoney(exact) : `$${shown}`}/${s.base}` };
 }
 
 /** ¿Dos tamaños son "el mismo formato"? (diferencia de hasta 15 %) */

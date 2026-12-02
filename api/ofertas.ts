@@ -3,6 +3,8 @@ import { guard } from "../server/auth.js";
 import { getOffers, type Offer } from "../server/ofertas.js";
 import { categoryDeals } from "../server/solotodo.js";
 import { INTERESTS } from "../shared/interests.js";
+import { countryOf } from "../shared/countries.js";
+import { countryDeals } from "../server/latam.js";
 
 const ALLOWED = new Set(INTERESTS.flatMap((i) => i.solotodo ?? []));
 const interestOfCategory = (id: number) => INTERESTS.filter((i) => i.solotodo?.includes(id)).map((i) => i.key);
@@ -12,7 +14,15 @@ const interestOfCategory = (id: number) => INTERESTS.filter((i) => i.solotodo?.i
 export async function GET(req: Request): Promise<Response> {
   const allowed = await guard(req, "ofertas", 20, 1000);
   if (typeof allowed !== "string") return allowed;
-  const cats = (new URL(req.url).searchParams.get("st") ?? "")
+  const params = new URL(req.url).searchParams;
+  const country = countryOf(params.get("country") ?? "CL");
+  if (country.code !== "CL") {
+    // Fuera de Chile: ofertas de los supermercados del país (Descuentos Rata, Knasta y SoloTodo son de Chile).
+    if (!country.stores.length) return json({ offers: [], updatedAt: Date.now(), failed: [], error: `Aún no hay tiendas conectadas para ${country.name}.` });
+    const r = await countryDeals(country.code);
+    return json({ offers: r.offers, updatedAt: r.at, failed: r.failed });
+  }
+  const cats = (params.get("st") ?? "")
     .split(",")
     .map(Number)
     .filter((n) => ALLOWED.has(n))

@@ -31,6 +31,7 @@ import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
 import { QuickAdd } from "../../components/QuickAdd";
 import { SuperMode } from "../Extras";
+import { activeCountry } from "../../lib/country";
 import { FollowButton, trackFromQuote } from "../Seguimiento";
 import { parseSize, sortByValue, unitPrice } from "../../../shared/units";
 import { relevance } from "../../../shared/text";
@@ -1563,6 +1564,8 @@ export function Donde({ data }: { data: AlacenaData }) {
   return (
     <div>
       <div style={panel}>
+        {activeCountry().code === "CL" ? (
+        <>
         <div style={sectionLabel}>Ubicación</div>
         <select
           className="ala-input"
@@ -1627,6 +1630,13 @@ export function Donde({ data }: { data: AlacenaData }) {
                 ? "Cargando precios de esta cadena…"
                 : `Precios de ${sucursal.cadena} en línea`}
             </div>
+          </div>
+        )}
+        </>
+        ) : (
+          <div style={{ fontSize: 13.5, color: C.text, lineHeight: 1.5 }}>
+            {activeCountry().flag} Comparamos tu lista en los supermercados en línea de <b>{activeCountry().name}</b>:{" "}
+            {activeCountry().stores.map((s) => s.name).join(", ") || "aún no hay tiendas conectadas"}.
           </div>
         )}
         <button

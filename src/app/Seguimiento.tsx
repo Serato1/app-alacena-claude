@@ -1,14 +1,14 @@
 // Seguimiento de precios: productos que le interesan al hogar, su historial y si conviene comprar.
 import { useEffect, useMemo, useState } from "react";
-import { C, type AlacenaData, type TrackedProduct } from "../lib/alacena";
+import { C, money, type AlacenaData, type TrackedProduct } from "../lib/alacena";
 import type { Actions, TrackInput } from "../lib/useAlacena";
 import { buscarPrecios, buscarProductos, historialSoloTodo, type Quote, type StoreProduct, type TechProduct } from "../lib/api";
 import { analyze, VERDICT_STYLE, type Analysis, type Point } from "../lib/tracking";
 import { unitPrice } from "../../shared/units";
 import { normalize } from "../../shared/text";
 import { play } from "../lib/sound";
+import { activeCountry } from "../lib/country";
 
-const money = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
 const dateLabel = (t: number) => new Date(t).toLocaleDateString("es-CL", { day: "numeric", month: "short" });
 
 // ---------------------------------------------------------------- Conversión a "seguir"
@@ -250,7 +250,11 @@ function AddSearch({ data, actions }: { data: AlacenaData; actions: Actions }) {
     play("tap");
     setLoading(true);
     setSearched(query);
-    const [a, b] = await Promise.allSettled([buscarProductos(query), buscarPrecios(query)]);
+    // Knasta y SoloTodo son de Chile: en otros países solo se buscan los supermercados del país.
+    const [a, b] = await Promise.allSettled([
+      activeCountry().code === "CL" ? buscarProductos(query) : Promise.resolve({ products: [] as StoreProduct[], tech: [] as TechProduct[] }),
+      buscarPrecios(query),
+    ]);
     setStores(a.status === "fulfilled" ? a.value.products.slice(0, 12) : []);
     setTech(a.status === "fulfilled" ? (a.value.tech ?? []).slice(0, 8) : []);
     setSupers(b.status === "fulfilled" ? b.value.quotes.slice(0, 8) : []);

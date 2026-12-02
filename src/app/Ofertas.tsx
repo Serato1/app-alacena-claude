@@ -1,18 +1,19 @@
 // Sección "Ofertas": publicaciones de Descuentos Rata y ofertas destacadas de Knasta,
 // con el estilo de un canal de mensajes (foto, texto, link directo y hora).
 import { useEffect, useMemo, useState } from "react";
-import { C, type AlacenaData } from "../lib/alacena";
+import { C, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import type { StoreProduct } from "../lib/api";
 import { FollowButton, trackFromStoreProduct, trackFromTech } from "./Seguimiento";
 import { INTERESTS, classify, solotodoCategories } from "../../shared/interests";
+import { activeCountry } from "../lib/country";
 import { authHeaders } from "../lib/api";
 import { relevance } from "../../shared/text";
 import { play } from "../lib/sound";
 
 export type Offer = {
   id: string;
-  source: "Descuentos Rata" | "Knasta" | "SoloTodo";
+  source: "Descuentos Rata" | "Knasta" | "SoloTodo" | "Supermercado";
   title: string;
   text?: string;
   store?: string;
@@ -33,13 +34,14 @@ const REFRESH_MS = 5 * 60 * 1000;
 const PAGE = 20;
 const SEEN_KEY = "alacena-ofertas-vistas";
 
-const money = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
 
 type Prefs = AlacenaData["interests"];
 
 async function fetchOffers(prefs: Prefs): Promise<OffersResponse> {
-  const st = solotodoCategories(prefs?.interests ?? []);
-  const res = await fetch(`/api/ofertas${st.length ? `?st=${st.join(",")}` : ""}`, { headers: await authHeaders() });
+  const country = activeCountry().code;
+  const st = country === "CL" ? solotodoCategories(prefs?.interests ?? []) : [];
+  const qs = [st.length ? `st=${st.join(",")}` : "", `country=${country}`].filter(Boolean).join("&");
+  const res = await fetch(`/api/ofertas?${qs}`, { headers: await authHeaders() });
   const j = (await res.json().catch(() => null)) as OffersResponse | null;
   if (!j) throw new Error(`Error ${res.status}`);
   return j;
@@ -180,9 +182,13 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
                 {o.source}
               </a>
             ) : (
-              <a href="https://knasta.cl/" target="_blank" rel="noopener noreferrer" style={{ color: C.textMuted }}>
-                vía {o.source}
-              </a>
+              o.source === "Supermercado" ? (
+                <span>Oferta de {o.store}</span>
+              ) : (
+                <a href="https://knasta.cl/" target="_blank" rel="noopener noreferrer" style={{ color: C.textMuted }}>
+                  vía {o.source}
+                </a>
+              )
             )}
             {o.solotodo ? ` · promedio 30 días ${money(o.solotodo.avg30)}` : ""}
           </span>
@@ -231,7 +237,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
       document.removeEventListener("visibilitychange", tick);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(prefs?.interests ?? [])]);
+  }, [JSON.stringify(prefs?.interests ?? []), activeCountry().code]);
 
   const offers = res?.offers ?? [];
   // Productos que la familia quiere comprar: se destacan las ofertas que calzan.
@@ -358,7 +364,14 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
         }}
         style={{ width: "100%", marginBottom: 8 }}
       />
-      <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
+      {activeCountry().code !== "CL" && (
+        <div style={{ fontSize: 12.5, color: C.text, background: C.blueSoft, borderRadius: 12, padding: "8px 10px", marginBottom: 8, lineHeight: 1.45 }}>
+          {activeCountry().flag} Ofertas de supermercados de <b>{activeCountry().name}</b>
+          {activeCountry().stores.length ? ` (${activeCountry().stores.map((s) => s.name).join(", ")})` : ""}, en {activeCountry().currency}. Cambia el país en
+          Más → País.
+        </div>
+      )}
+      <div className="ala-scroll-x" style={{ display: activeCountry().code === "CL" ? "flex" : "none", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
         {(["Todas", "Descuentos Rata", "Knasta", "SoloTodo"] as const).map((s) => (
           <button
             key={s}
@@ -430,6 +443,12 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
       {res?.failed && res.failed.length > 0 && (
         <div style={{ fontSize: 12, color: C.textMuted, marginTop: 10 }}>Sin respuesta ahora de: {res.failed.join(", ")}.</div>
       )}
+      {activeCountry().code !== "CL" ? (
+        <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 12, lineHeight: 1.5 }}>
+          Productos con mayor descuento publicados por cada supermercado en su web. Los precios y condiciones los define cada tienda; revisa en el
+          link antes de comprar.
+        </div>
+      ) : (
       <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 12, lineHeight: 1.5 }}>
         Ofertas publicadas por{" "}
         <a href="https://t.me/DescuentosRata" target="_blank" rel="noopener noreferrer" style={{ color: C.textMuted }}>
@@ -445,6 +464,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
         </a>{" "}
         (ofertas = precio bajo su promedio de 30 días). Los precios y condiciones (tarjetas, stock) los define cada tienda; revisa en el link antes de comprar.
       </div>
+      )}
     </div>
   );
 }
@@ -463,7 +483,7 @@ function InterestsEditor({ prefs, onSave, onCancel }: { prefs: Prefs; onSave: (i
     <div className="ala-card" style={{ padding: 14, borderRadius: 18, background: C.card, border: `1px solid ${C.border}`, marginBottom: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 800 }}>¿Qué le interesa a tu hogar?</div>
       <div style={{ fontSize: 12.5, color: C.textMuted, margin: "3px 0 10px" }}>
-        Elige temas y verás primero esas ofertas (“Para ti”). Lo comparte todo tu hogar. Tecnología y electro incluyen ofertas de SoloTodo.
+        Elige temas y verás primero esas ofertas (“Para ti”). Lo comparte todo tu hogar.{activeCountry().code === "CL" ? " Tecnología y electro incluyen ofertas de SoloTodo." : ""}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
         {INTERESTS.map((i) => {

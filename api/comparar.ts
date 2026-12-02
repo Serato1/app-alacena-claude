@@ -1,7 +1,8 @@
-import { STORES, json, readJson, relevance, searchAll, storeSearchUrl, type StoreName } from "../server/stores.js";
+import { STORES, foreignSearchUrl, json, readJson, relevance, searchAll, searchCountry, storeSearchUrl, type StoreName } from "../server/stores.js";
+import { countryOf } from "../shared/countries.js";
 import { guard } from "../server/auth.js";
 
-type Body = { items?: Array<{ name?: unknown; qty?: unknown }>; store?: unknown; force?: unknown };
+type Body = { items?: Array<{ name?: unknown; qty?: unknown }>; store?: unknown; force?: unknown; country?: unknown };
 
 // POST /api/comparar  { items: [{name, qty}], store?: "Jumbo" | ..., force?: boolean }
 export async function POST(req: Request): Promise<Response> {
@@ -14,15 +15,19 @@ export async function POST(req: Request): Promise<Response> {
     .slice(0, 30);
   if (!items.length) return json({ stores: [], items: [], recommended: null, savings: 0, error: "La lista está vacía." }, 400);
   const force = body?.force === true;
+  const country = countryOf(typeof body?.country === "string" ? body.country : "CL");
+  const chile = country.code === "CL";
+  const storeList: string[] = chile ? STORES : country.stores.map((s) => s.name);
+  if (!storeList.length) return json({ stores: [], items: [], recommended: null, savings: 0, error: `Aún no hay supermercados en línea conectados para ${country.name}.` });
 
   // Con sucursal elegida se compara igual entre cadenas, pero se recomienda la de la sucursal.
-  const chosen = STORES.includes(body?.store as StoreName) ? (body?.store as StoreName) : null;
+  const chosen = storeList.includes(body?.store as string) ? (body?.store as string) : null;
 
-  const failed = new Set<StoreName>();
+  const failed = new Set<string>();
   const perItem = await Promise.all(
     items.map(async (it) => {
-      const results = await searchAll(it.name, force, STORES, 5);
-      const quotes: { store: StoreName; price: number }[] = [];
+      const results = chile ? await searchAll(it.name, force, STORES, 5) : await searchCountry(country.code, it.name, force, 5);
+      const quotes: { store: string; price: number }[] = [];
       for (const r of results) {
         if (!r.ok) failed.add(r.store);
         let best: { price: number; score: number } | null = null;
@@ -43,7 +48,7 @@ export async function POST(req: Request): Promise<Response> {
     }),
   );
 
-  const stores = STORES.map((store) => {
+  const stores = storeList.map((store) => {
     let found = 0;
     let cheapestCount = 0;
     let total = 0;
@@ -74,7 +79,7 @@ export async function POST(req: Request): Promise<Response> {
     recommended,
     savings,
     updatedAt: Date.now(),
-    failedStores: [...failed].map((s) => ({ store: s, url: storeSearchUrl(s, items[0].name) })),
+    failedStores: [...failed].map((s) => ({ store: s, url: chile ? storeSearchUrl(s as StoreName, items[0].name) : foreignSearchUrl(country.code, s, items[0].name) })),
     error: stores.length ? undefined : "No encontramos precios en línea para esta lista ahora.",
   });
 }

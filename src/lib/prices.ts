@@ -2,7 +2,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 
-export const priceKey = (q: string) => q.trim().replace(/\s+/g, " ").toLowerCase();
+import { activeCountry } from "./country";
+
+/** Clave de la caché de precios: en Chile el nombre normalizado; en otros países con prefijo ("pe: leche"). */
+export const priceKey = (q: string) => {
+  const base = q.trim().replace(/\s+/g, " ").toLowerCase();
+  const code = activeCountry().code;
+  return code === "CL" ? base : `${code.toLowerCase()}: ${base}`;
+};
 export type BestPrice = { store: string; price: number; productName: string; url: string | null; at: number };
 
 type Row = { query: string; store: string; product_name: string; price: number; url: string | null; scraped_at: string };

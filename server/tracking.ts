@@ -4,6 +4,8 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config.js";
 import { searchStore, STORES, type StoreName } from "./stores.js";
 import { searchKnasta } from "./knasta.js";
 import { productHistory } from "./solotodo.js";
+import { searchVtexStore } from "./stores.js";
+import { foreignStore } from "../shared/countries.js";
 import { normalize, relevance } from "../shared/text.js";
 import { sendRows, type PushRow } from "./push.js";
 
@@ -34,7 +36,17 @@ export async function currentPrice(t: Pick<Tracked, "name" | "store" | "source" 
     }
     return null;
   }
-  if (!STORES.includes(t.store as StoreName)) return null;
+  if (!STORES.includes(t.store as StoreName)) {
+    // Supermercado de otro país (VTEX).
+    const f = foreignStore(t.store);
+    if (!f) return null;
+    for (const q of [t.name, t.query]) {
+      const items = await searchVtexStore(f.store, q, 24);
+      const hit = items.find((x) => t.url && x.url && x.url.split("?")[0] === t.url.split("?")[0]) ?? items.find((x) => sameProduct(x.productName, t.name));
+      if (hit) return { price: hit.price, listPrice: hit.listPrice };
+    }
+    return null;
+  }
   for (const q of [t.name, t.query]) {
     const items = await searchStore(t.store as StoreName, q, 24);
     const hit = items.find((x) => t.url && x.url && x.url.split("?")[0] === t.url.split("?")[0]) ?? items.find((x) => sameProduct(x.productName, t.name));

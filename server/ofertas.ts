@@ -7,7 +7,7 @@ import { toKnastaProduct, type KnastaProduct } from "./knasta.js";
 
 export type Offer = {
   id: string;
-  source: "Descuentos Rata" | "Knasta" | "SoloTodo";
+  source: "Descuentos Rata" | "Knasta" | "SoloTodo" | "Supermercado";
   title: string;
   /** Texto completo de la publicación (Descuentos Rata). */
   text?: string;

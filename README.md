@@ -22,6 +22,15 @@ Cada persona entra con **su propia cuenta** y cada hogar tiene **su despensa pri
 Extras: cámara para escanear códigos de barras (nombre desde Open Food Facts) o reconocer productos por foto (IA, opcional),
 sonidos y vibración, PWA instalable que abre sin conexión, todo sincronizado en tiempo real entre dispositivos.
 
+## Países
+
+Cada hogar tiene un país (se detecta solo y se cambia en **Más → País**). Define la moneda y las fuentes:
+
+- 🇨🇱 Chile: Líder, Tottus, Jumbo, Santa Isabel, aCuenta, Unimarc, Descuentos Rata, Knasta y SoloTodo.
+- 🇦🇷 Argentina, 🇵🇪 Perú, 🇨🇴 Colombia, 🇲🇽 México, 🇧🇷 Brasil, 🇨🇷 Costa Rica, 🇬🇹 Guatemala, 🇵🇦 Panamá, 🇸🇻 El Salvador,
+  🇭🇳 Honduras, 🇳🇮 Nicaragua y 🇩🇴 República Dominicana: supermercados con catálogo público (ver `shared/countries.ts`).
+- 🇻🇪 Venezuela, 🇺🇾 Uruguay, 🇪🇨 Ecuador, 🇧🇴 Bolivia y 🇵🇾 Paraguay: moneda local, aún sin tiendas conectadas.
+
 ## Probar en local
 
 ```bash

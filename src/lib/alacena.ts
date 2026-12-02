@@ -1,4 +1,5 @@
 // Constantes, tema y utilidades compartidas de Kasa.
+import { formatActive } from "./country";
 
 export const PANTRY_CATEGORIES = [
   "Carnes",
@@ -113,8 +114,9 @@ export function timeAgo(ms: number): string {
   return `hace ${Math.floor(s / 86400)} d`;
 }
 
+/** Dinero en la moneda del país del hogar (Chile: "$1.990", Perú: "S/ 11,99"...). */
 export function money(n: number): string {
-  return "$" + Math.round(n || 0).toLocaleString("es-CL");
+  return formatActive(n);
 }
 
 export function grams(g: number): string {
@@ -244,7 +246,7 @@ export type AlacenaData = {
   tracked: TrackedProduct[];
   pricePoints: PricePoint[];
   /** Intereses del hogar para las ofertas (null = aún no los elige). */
-  interests: { interests: string[]; keywords: string[] } | null;
+  interests: { interests: string[]; keywords: string[]; country?: string | null } | null;
 };
 /** Producto al que el hogar le sigue el precio. hints: datos previos de Knasta (precio anterior y más bajo reciente). */
 export type TrackedProduct = {

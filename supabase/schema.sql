@@ -381,3 +381,6 @@ alter table public.store_prices enable row level security;
 -- Intereses del hogar para las ofertas (migración "household_interests", ya aplicada):
 -- household_interests (household_id, interests text[], keywords text[]) con RLS household_access.
 -- tracked_products admite source 'solotodo' y guarda solotodo_id; el barrido usa get_tracked_for_sweep_v2.
+
+-- País del hogar (migración "household_country"): household_interests.country (código ISO de 2 letras, null = detectar).
+-- La caché de precios de otros países usa claves con prefijo ("pe: leche gloria").

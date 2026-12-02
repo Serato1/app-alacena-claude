@@ -15,9 +15,12 @@ import { Gastos } from "./Extras";
 import { NotifyButton, ThemeRow } from "./Settings";
 import { Ofertas, useNewOffersCount } from "./Ofertas";
 import { Seguimiento } from "./Seguimiento";
+import { activeCountry, detectedCountry, setActiveCountry } from "../lib/country";
+import { COUNTRIES, formatMoney } from "../../shared/countries";
+import { setUnitMoney } from "../../shared/units";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "pais";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -31,6 +34,10 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [assistant, setAssistant] = useState(false);
   const [homeMenu, setHomeMenu] = useState(false);
   const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
+  // País del hogar (o el detectado en este dispositivo): moneda, supermercados y ofertas.
+  setActiveCountry(data.interests?.country ?? null);
+  const country = activeCountry();
+  setUnitMoney(country.code === "CL" ? null : (n) => formatMoney(n, country.code));
   const newOffers = useNewOffersCount(data.interests);
   const [soundOn, setSoundOn] = useState(true);
 
@@ -174,6 +181,18 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <Ofertas data={data} actions={actions} />
       </Page>
     );
+  else if (more === "pais")
+    content = (
+      <Page title="País del hogar" subtitle="Define la moneda, los supermercados y las ofertas que ves." onBack={() => setMore(null)}>
+        <CountryPicker
+          current={data.interests?.country ?? null}
+          onPick={(code) => {
+            void actions.saveCountry(code);
+            setMore(null);
+          }}
+        />
+      </Page>
+    );
   else if (more === "seguimiento")
     content = (
       <Page title="Seguimiento de precios" subtitle="Te avisamos cuando bajan y si conviene comprar." onBack={() => setMore(null)}>
@@ -247,6 +266,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <MenuItem icon="✨" title="Asistente con IA" desc="Cómo activarlo gratis" onClick={() => setMore("ia")} />
         </MenuGroup>
         <MenuGroup>
+          <MenuItem
+            icon={country.flag}
+            title={`País: ${country.name}`}
+            desc={data.interests?.country ? "Elegido para este hogar · toca para cambiar" : "Detectado en este dispositivo · toca para cambiar"}
+            onClick={() => setMore("pais")}
+          />
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
           <NotifyButton />
           <ThemeRow />
@@ -493,5 +518,40 @@ function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; count
         })}
       </div>
     </nav>
+  );
+}
+
+function CountryPicker({ current, onPick }: { current: string | null; onPick: (code: string | null) => void }) {
+  const detected = detectedCountry();
+  const active = current ?? detected;
+  return (
+    <div className="ala-menu-group" style={{ padding: 8 }}>
+      <button className="ala-menu-row" onClick={() => onPick(null)} style={{ borderRadius: 12 }}>
+        <span className="ala-menu-icon">📍</span>
+        <span style={{ flex: 1, textAlign: "left" }}>
+          <span style={{ display: "block", fontWeight: 700, fontSize: 15, color: C.text }}>Detectar automáticamente</span>
+          <span style={{ display: "block", fontSize: 12.5, color: C.textMuted }}>
+            Este dispositivo está en {COUNTRIES.find((c) => c.code === detected)?.flag} {COUNTRIES.find((c) => c.code === detected)?.name}
+          </span>
+        </span>
+        {current === null && <span style={{ color: C.green, fontWeight: 800 }}>✓</span>}
+      </button>
+      {COUNTRIES.map((c) => {
+        const info = c.code === "CL" ? "Supermercados, Descuentos Rata, Knasta y SoloTodo" : c.stores.length ? c.stores.map((s) => s.name).join(", ") : "Aún sin tiendas conectadas";
+        return (
+          <button key={c.code} className="ala-menu-row" onClick={() => onPick(c.code)} style={{ borderRadius: 12 }}>
+            <span className="ala-menu-icon">{c.flag}</span>
+            <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+              <span style={{ display: "block", fontWeight: 700, fontSize: 15, color: C.text }}>
+                {c.name} <span style={{ fontWeight: 600, fontSize: 12, color: C.textMuted }}>· {c.currency}</span>
+              </span>
+              <span style={{ display: "block", fontSize: 12.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{info}</span>
+            </span>
+            {current === c.code && <span style={{ color: C.green, fontWeight: 800 }}>✓</span>}
+            {current === null && active === c.code && <span style={{ color: C.textMuted, fontSize: 11.5 }}>detectado</span>}
+          </button>
+        );
+      })}
+    </div>
   );
 }

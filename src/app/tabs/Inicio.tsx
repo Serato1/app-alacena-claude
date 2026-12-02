@@ -3,6 +3,7 @@ import { NotifyButton } from "../Settings";
 import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
 import type { MoreView, Tab } from "../MainApp";
+import { activeCountry } from "../../lib/country";
 
 const LOW_STOCK = 1;
 const label = {
@@ -59,7 +60,11 @@ export function Inicio({
         <span style={{ flex: 1, textAlign: "left" }}>
           <span style={{ display: "block", fontWeight: 800, fontSize: 15 }}>Ofertas de hoy</span>
           <span style={{ display: "block", fontSize: 12.5, opacity: 0.85 }}>
-            {newOffers > 0 ? `${newOffers} nuevas · Descuentos Rata, Knasta y más` : "Descuentos Rata, Knasta, Mercado Libre y más"}
+            {activeCountry().code !== "CL"
+              ? `Supermercados de ${activeCountry().name} ${activeCountry().flag}`
+              : newOffers > 0
+                ? `${newOffers} nuevas · Descuentos Rata, Knasta y más`
+                : "Descuentos Rata, Knasta, Mercado Libre y más"}
           </span>
         </span>
         {newOffers > 0 && <span className="ala-badge" style={{ position: "static" }}>{newOffers > 99 ? "99+" : newOffers}</span>}

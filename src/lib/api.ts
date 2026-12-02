@@ -1,5 +1,6 @@
 // Llamadas a las funciones del servidor (/api/*) y a Open Food Facts.
 import { supabase } from "./supabase";
+import { activeCountry } from "./country";
 
 /** Cabeceras con la sesión del usuario: el servidor solo atiende a usuarios con sesión iniciada. */
 export async function authHeaders(): Promise<Record<string, string>> {
@@ -50,7 +51,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return json as T;
 }
 
-export const buscarPrecios = (query: string, force = false) => post<PriceResult>("/api/precios", { query, force });
+export const buscarPrecios = (query: string, force = false) => post<PriceResult>("/api/precios", { query, force, country: activeCountry().code });
 
 export const compararSupermercados = (body: {
   items: { name: string; qty: number }[];
@@ -58,7 +59,7 @@ export const compararSupermercados = (body: {
   store: string | null;
   sucursal: string | null;
   force: boolean;
-}) => post<CompareResult>("/api/comparar", body);
+}) => post<CompareResult>("/api/comparar", { ...body, country: activeCountry().code });
 
 export const reconocerFoto = (imageDataUrl: string) => post<RecognizeResult>("/api/reconocer", { imageDataUrl });
 

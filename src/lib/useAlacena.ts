@@ -235,6 +235,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
             ? {
                 interests: ((interests.data as { interests?: string[] }).interests ?? []).map(String),
                 keywords: ((interests.data as { keywords?: string[] }).keywords ?? []).map(String),
+                country: ((interests.data as { country?: string | null }).country ?? null) || null,
               }
             : null,
       });
@@ -400,10 +401,19 @@ export function useAlacena(profile: Profile | null, householdId: string) {
   // ---------- Intereses para ofertas ----------
   const saveInterests = async (interests: string[], keywords: string[]) => {
     const value = { interests: interests.slice(0, 30), keywords: keywords.map((k) => k.trim().slice(0, 40)).filter(Boolean).slice(0, 40) };
-    patch((d) => ({ ...d, interests: value }));
+    patch((d) => ({ ...d, interests: { ...value, country: d.interests?.country ?? null } }));
     await supabase
       .from("household_interests")
       .upsert({ household_id: hh, ...value, updated_by: who, updated_at: new Date().toISOString() })
+      .throwOnError();
+  };
+
+  // ---------- País del hogar (moneda, supermercados y ofertas) ----------
+  const saveCountry = async (code: string | null) => {
+    patch((d) => ({ ...d, interests: { interests: d.interests?.interests ?? [], keywords: d.interests?.keywords ?? [], country: code } }));
+    await supabase
+      .from("household_interests")
+      .upsert({ household_id: hh, country: code, updated_by: who, updated_at: new Date().toISOString() })
       .throwOnError();
   };
 
@@ -661,6 +671,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       addStorePrice: safe(addStorePrice),
       trackProduct: safe(trackProduct),
       saveInterests: safe(saveInterests),
+      saveCountry: safe(saveCountry),
       untrackProduct: safe(untrackProduct),
       setTrackTarget: safe(setTrackTarget),
       removeStorePrice: safe(removeStorePrice),

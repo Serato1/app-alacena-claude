@@ -1,6 +1,7 @@
 import { parseSize, sameSize, sortByValue } from "../shared/units.js";
 export { sortByValue };
 import { LIDER_BASE_VARS, LIDER_QUERY } from "./lider-query.js";
+import { countryOf, vtexSearchUrl, type CountryStore } from "../shared/countries.js";
 
 // Búsqueda de productos en las tiendas en línea de supermercados chilenos.
 // Se ejecuta en el servidor (funciones de Vercel), nunca en el navegador.
@@ -10,7 +11,7 @@ export type StoreName = "Líder" | "Tottus" | "Jumbo" | "Santa Isabel" | "Unimar
 export const STORES: StoreName[] = ["Líder", "Tottus", "Jumbo", "Santa Isabel", "Unimarc", "aCuenta"];
 
 /** listPrice: precio normal cuando el producto está en oferta (mayor que price). promo: texto de la promoción ("2 x $2.000"). */
-export type Product = { store: StoreName; productName: string; price: number; url?: string; listPrice?: number; promo?: string };
+export type Product = { store: StoreName | string; productName: string; price: number; url?: string; listPrice?: number; promo?: string };
 
 /** Deja listPrice solo si de verdad es una rebaja. */
 function offer(price: number, list: unknown): number | undefined {
@@ -307,25 +308,54 @@ async function searchTottus(query: string, limit: number): Promise<Product[]> {
   return out;
 }
 
-async function searchVtex(store: StoreName, base: string, query: string, limit: number): Promise<Product[]> {
-  const res = await fetchWithTimeout(`${base}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(query)}&_from=0&_to=${limit - 1}`, { redirect: "manual" });
-  if (!res.ok) throw new Error(`${store} VTEX ${res.status}`);
-  const json = (await res.json()) as Array<{
-    productName?: string;
-    brand?: string;
-    link?: string;
-    items?: Array<{ sellers?: Array<{ commertialOffer?: { Price?: number; AvailableQuantity?: number } }> }>;
-  }>;
-  const out: Product[] = [];
-  for (const p of json ?? []) {
-    const offer = p.items?.[0]?.sellers?.[0]?.commertialOffer;
+type VtexProduct = {
+  productName?: string;
+  brand?: string;
+  link?: string;
+  items?: Array<{ images?: Array<{ imageUrl?: string }>; sellers?: Array<{ commertialOffer?: { Price?: number; ListPrice?: number; PriceWithoutDiscount?: number; AvailableQuantity?: number } }> }>;
+};
+
+/** Búsqueda en una tienda con catálogo público VTEX (supermercados de Latinoamérica). */
+export async function searchVtexStore(store: CountryStore, query: string, limit: number, order?: "OrderByBestDiscountDESC"): Promise<Array<Product & { image?: string }>> {
+  // VTEX necesita los espacios como %20 (no "+"), por eso no se usa URLSearchParams.
+  const params = [query ? `ft=${encodeURIComponent(query)}` : "", `_from=0`, `_to=${Math.max(1, limit) - 1}`, order ? `O=${order}` : ""].filter(Boolean).join("&");
+  const res = await fetchWithTimeout(`https://${store.host}/api/catalog_system/pub/products/search?${params}`, { redirect: "follow" });
+  if (!res.ok && res.status !== 206) throw new Error(`${store.name} ${res.status}`);
+  const json = (await res.json()) as VtexProduct[];
+  if (!Array.isArray(json)) throw new Error(`${store.name} sin datos`);
+  const out: Array<Product & { image?: string }> = [];
+  for (const p of json) {
+    const item = p.items?.[0];
+    const offer = item?.sellers?.[0]?.commertialOffer;
     const price = toPrice(offer?.Price);
     const name = (p.productName ?? "").trim();
     if (!price || !name || offer?.AvailableQuantity === 0) continue;
     const brand = p.brand && !name.toLowerCase().includes(p.brand.toLowerCase()) ? ` ${p.brand}` : "";
-    out.push({ store, productName: name + brand, price, url: p.link });
+    const url = p.link ? p.link.replace(/^http:\/\//, "https://").replace(/\/\/[^/]*vtexcommercestable[^/]*\//, `//${store.host}/`) : undefined;
+    out.push({ store: store.name, productName: name + brand, price, url, listPrice: offer && toPrice(offer.ListPrice) > price && toPrice(offer.ListPrice) < price * 4 ? toPrice(offer.ListPrice) : undefined, image: item?.images?.[0]?.imageUrl });
   }
   return out;
+}
+
+/** Igual que searchAll, pero con los supermercados de otro país. */
+export async function searchCountry(code: string, query: string, force: boolean, limit = 5) {
+  const c = countryOf(code);
+  return Promise.all(
+    c.stores.map(async (s) => {
+      try {
+        const items = await cached(`${c.code}:${s.host}:${normalize(query)}:${limit}`, force, () => searchVtexStore(s, query, limit));
+        return { store: s.name, items: items as Product[], ok: true, reason: undefined as string | undefined };
+      } catch (e) {
+        return { store: s.name, items: [] as Product[], ok: false, reason: e instanceof Error ? e.message.slice(0, 120) : "error" };
+      }
+    }),
+  );
+}
+
+/** Enlace para buscar en la web de una tienda de otro país. */
+export function foreignSearchUrl(code: string, store: string, query: string): string {
+  const s = countryOf(code).stores.find((x) => x.name === store);
+  return s ? vtexSearchUrl(s.host, query) : "";
 }
 
 // --------------------------------------------------- aCuenta (SuperBodega, plataforma Instaleap)
@@ -448,7 +478,7 @@ export async function readJson<T>(req: Request, maxBytes: number): Promise<T | n
  * Si la búsqueda indica tamaño ("1 kg"), solo compara ese formato. Ordena por precio por kilo/litro/metro/unidad
  * cuando la mayoría de los productos lo tienen (los demás van al final, por precio); si no, por precio.
  */
-export function bestQuotes(query: string, results: Array<{ store: StoreName; items: Product[] }>, perStore = 4, max = 18): Product[] {
+export function bestQuotes(query: string, results: Array<{ store: StoreName | string; items: Product[] }>, perStore = 4, max = 18): Product[] {
   const scored = results.flatMap((r) => r.items.map((p) => ({ p, score: relevance(query, p.productName) })));
   const top = Math.max(0, ...scored.map((x) => x.score));
   if (top < 0.5) return [];
