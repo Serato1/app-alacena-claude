@@ -4,8 +4,8 @@ import { parseSize, sameSize, unitPrice } from "../shared/units.js";
 // Se ejecuta en el servidor (funciones de Vercel), nunca en el navegador.
 // Cada tienda es "mejor esfuerzo": si una falla, las demás siguen funcionando.
 
-export type StoreName = "Jumbo" | "Santa Isabel" | "Unimarc" | "Líder";
-export const STORES: StoreName[] = ["Jumbo", "Santa Isabel", "Unimarc", "Líder"];
+export type StoreName = "Jumbo" | "Santa Isabel" | "Unimarc" | "Líder" | "aCuenta";
+export const STORES: StoreName[] = ["Jumbo", "Santa Isabel", "Unimarc", "Líder", "aCuenta"];
 
 export type Product = { store: StoreName; productName: string; price: number; url?: string };
 
@@ -25,6 +25,8 @@ export function storeSearchUrl(store: StoreName, query: string): string {
       return `https://www.unimarc.cl/search?q=${q}`;
     case "Líder":
       return `https://super.lider.cl/search?query=${q}`;
+    case "aCuenta":
+      return `https://www.acuenta.cl/search?name=${q}`;
   }
 }
 
@@ -144,13 +146,11 @@ async function searchUnimarcBff(query: string, limit: number): Promise<Product[]
   return out;
 }
 
-// --------------------------------------------------- Líder (suele bloquear servidores; se intenta igual)
-async function searchLider(query: string, limit: number): Promise<Product[]> {
-  const res = await fetchWithTimeout(`https://super.lider.cl/search?query=${encodeURIComponent(query)}`, { redirect: "manual" });
-  if (!res.ok) throw new Error(`Líder ${res.status}`);
-  const html = await res.text();
+// --------------------------------------------------- Walmart Chile: Líder y aCuenta
+// Ambas webs entregan los productos dentro de la página (__NEXT_DATA__). Suelen bloquear servidores; se intenta igual.
+function parseNextDataProducts(html: string, store: StoreName, base: string, limit: number): Product[] {
   const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
-  if (!m) throw new Error("Líder sin datos");
+  if (!m) throw new Error(`${store} sin datos`);
   const data = JSON.parse(m[1]) as unknown;
   const found: Array<Record<string, unknown>> = [];
   const walk = (node: unknown) => {
@@ -170,14 +170,70 @@ async function searchLider(query: string, limit: number): Promise<Product[]> {
   const out: Product[] = [];
   for (const p of found.slice(0, limit * 2)) {
     const info = (p.priceInfo ?? {}) as Record<string, unknown>;
-    const price = toPrice(info.linePrice ?? info.itemPrice);
+    const current = info.currentPrice as Record<string, unknown> | undefined;
+    const price = toPrice(info.linePrice ?? info.itemPrice ?? current?.price);
     const name = String(p.name ?? "").trim();
     if (!price || !name) continue;
-    out.push({ store: "Líder", productName: name, price, url: typeof p.canonicalUrl === "string" ? `https://super.lider.cl${p.canonicalUrl}` : undefined });
+    out.push({ store, productName: name, price, url: typeof p.canonicalUrl === "string" ? `${base}${p.canonicalUrl}` : undefined });
     if (out.length >= limit) break;
   }
   return out;
 }
+
+async function searchLider(query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout(`https://super.lider.cl/search?query=${encodeURIComponent(query)}`, { redirect: "manual" });
+  if (!res.ok) throw new Error(`Líder ${res.status}`);
+  return parseNextDataProducts(await res.text(), "Líder", "https://super.lider.cl", limit);
+}
+
+async function searchVtex(store: StoreName, base: string, query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout(`${base}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(query)}&_from=0&_to=${limit - 1}`, { redirect: "manual" });
+  if (!res.ok) throw new Error(`${store} VTEX ${res.status}`);
+  const json = (await res.json()) as Array<{
+    productName?: string;
+    brand?: string;
+    link?: string;
+    items?: Array<{ sellers?: Array<{ commertialOffer?: { Price?: number; AvailableQuantity?: number } }> }>;
+  }>;
+  const out: Product[] = [];
+  for (const p of json ?? []) {
+    const offer = p.items?.[0]?.sellers?.[0]?.commertialOffer;
+    const price = toPrice(offer?.Price);
+    const name = (p.productName ?? "").trim();
+    if (!price || !name || offer?.AvailableQuantity === 0) continue;
+    const brand = p.brand && !name.toLowerCase().includes(p.brand.toLowerCase()) ? ` ${p.brand}` : "";
+    out.push({ store, productName: name + brand, price, url: p.link });
+  }
+  return out;
+}
+
+// --------------------------------------------------- aCuenta (SuperBodega, plataforma Instaleap)
+async function searchInstaleap(store: StoreName, clientId: string, storeReference: string, siteSearchUrl: string, query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout("https://nextgentheadless.instaleap.io/api/v3", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      operationName: "SearchProducts",
+      variables: { searchProductsInput: { clientId, storeReference, currentPage: 1, pageSize: Math.max(limit, 6), search: [{ query }] } },
+      query: "query SearchProducts($searchProductsInput: SearchProductsInput!) { searchProducts(searchProductsInput: $searchProductsInput) { products { name price sku slug } } }",
+    }),
+  });
+  if (!res.ok) throw new Error(`${store} ${res.status}`);
+  const json = (await res.json()) as { data?: { searchProducts?: { products?: Array<{ name?: string; price?: number }> } }; errors?: unknown[] };
+  if (json.errors?.length) throw new Error(`${store} consulta rechazada`);
+  const out: Product[] = [];
+  for (const p of json.data?.searchProducts?.products ?? []) {
+    const price = toPrice(p.price);
+    const name = (p.name ?? "").trim();
+    if (!price || !name) continue;
+    out.push({ store, productName: name, price, url: siteSearchUrl + encodeURIComponent(name) });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+const searchAcuenta = (query: string, limit: number) =>
+  searchInstaleap("aCuenta", "SUPER_BODEGA", "580", "https://www.acuenta.cl/search?name=", query, limit);
 
 export async function searchStore(store: StoreName, query: string, limit = 5): Promise<Product[]> {
   switch (store) {
@@ -188,6 +244,8 @@ export async function searchStore(store: StoreName, query: string, limit = 5): P
       return searchUnimarc(query, limit);
     case "Líder":
       return searchLider(query, limit);
+    case "aCuenta":
+      return searchAcuenta(query, limit);
   }
 }
 

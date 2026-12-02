@@ -11,7 +11,7 @@ Cada persona entra con **su propia cuenta** y cada hogar tiene **su despensa pri
 |---|---|
 | **Inicio** | Resumen: productos, lo que se está acabando, total estimado de la próxima compra, últimos movimientos. |
 | **Despensa** | Alacena por categorías con búsqueda y filtros, y **Carnicería** (divide la carne en porciones y descuenta al usar). |
-| **Compras** | **Mi lista**: anotas lo que hay que comprar y te dice si **ya hay o no en la despensa** (también detecta productos parecidos). Subes o bajas cantidades y el **total se recalcula al instante**. Marcar como comprado lo pasa a la despensa. <br>**Precios**: precios **en vivo** de Jumbo, Santa Isabel, Unimarc y Líder; se actualizan solos cada 2 minutos y marcan si subieron o bajaron. <br>**Dónde**: compara tu lista completa entre supermercados y te dice dónde conviene. |
+| **Compras** | **Mi lista**: anotas lo que hay que comprar y te dice si **ya hay o no en la despensa** (también detecta productos parecidos). Subes o bajas cantidades y el **total se recalcula al instante**. Marcar como comprado lo pasa a la despensa. <br>**Precios**: precios **en vivo** de Jumbo, Santa Isabel, Unimarc, Líder y aCuenta; se actualizan solos cada 2 minutos y marcan si subieron o bajaron. <br>**Dónde**: compara tu lista completa entre supermercados y te dice dónde conviene. |
 | **Hogar** | **Mascotas** (comida restante, días que alcanza, descuento diario automático), **Deseos** y **Actividad** (quién hizo qué). |
 | **Hogares** | Crear varios hogares, invitar con código (WhatsApp / copiar), aceptar invitaciones, quitar accesos. |
 
