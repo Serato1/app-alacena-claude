@@ -28,7 +28,13 @@ npm run dev
 Abre http://localhost:5173. Por defecto usa el proyecto de Supabase de `.env.production`. Para otro proyecto, copia
 `.env.example` a `.env.local` y completa los valores. `npm run dev` también atiende `/api/*`, así que los precios funcionan en local.
 
-## Desplegar en Vercel
+## Publicada en Netlify
+
+La app está publicada en **https://mi-alacena-app.netlify.app** (proyecto `mi-alacena-app` en Netlify).
+Las funciones de `/api` corren con `netlify/functions/*.mts`, que reutilizan el mismo código de `api/`.
+Para volver a publicar: Netlify → proyecto → Deploys, o conecta este repositorio en Netlify para que publique solo en cada cambio.
+
+## Desplegar en Vercel (alternativa)
 
 1. Importa este repositorio en [vercel.com/new](https://vercel.com/new). Detecta Vite solo; no hay que cambiar nada.
 2. (Opcional) En **Settings → Environment Variables** agrega `ANTHROPIC_API_KEY` para activar "Tomar foto".

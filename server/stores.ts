@@ -175,7 +175,9 @@ export function relevance(query: string, productName: string): number {
   const q = tokens(query);
   if (!q.length) return 0;
   const p = tokens(productName);
-  const hits = q.filter((t) => p.some((w) => w.startsWith(t) || t.startsWith(w))).length;
+  // Coincidencia exacta, o por prefijo solo entre palabras de 4+ letras ("co" no debe calzar con "colun").
+  const same = (a: string, b: string) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+  const hits = q.filter((t) => p.some((w) => same(w, t))).length;
   return hits / q.length;
 }
 
