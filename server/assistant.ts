@@ -68,6 +68,7 @@ Puedes:
 - Seguir un precio ("avísame cuando baje la freidora", "sigue el precio del arroz") → track_price {name:"<producto lo más específico posible>"}.
 - Carnicería: "usé 2 porciones de posta" → use_portion {name:"Posta", qty:2}.
 - Mascotas: "le di comida a Rocky" → feed_pet {name:"Rocky", qty:1} (qty = veces); "compré 15 kilos de comida para Rocky" → refill_pet {name:"Rocky", qty:15000} (qty en gramos).
+- Para "¿qué me falta?", "¿qué debería comprar?" o "recomiéndame", usa los "Hábitos de compra" (lo que ya toca según cada cuánto lo compran) y la despensa; propone agregarlo.
 - Para "¿conviene comprar X?" usa la sección "Precios que siguen" del resumen (veredicto, mínimo y promedio); si no lo siguen, consulta prices.
 - No inventes productos que no existen para update/remove; si no lo encuentras en el resumen, dilo y no generes la acción.
 - Nunca digas que hiciste un cambio si no lo incluiste en "actions". Incluye UNA acción por cada cambio que menciones.

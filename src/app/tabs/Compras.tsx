@@ -36,6 +36,7 @@ import { FollowButton, trackFromQuote } from "../Seguimiento";
 import { parseSize, sortByValue, unitPrice } from "../../../shared/units";
 import { relevance } from "../../../shared/text";
 import { findByName } from "../../lib/assistant";
+import { computeHabits, goesWith } from "../../lib/habits";
 import { guessCategory } from "../../lib/alacena";
 import {
   DeleteButton,
@@ -66,6 +67,7 @@ export function Lista({ data, actions }: Props) {
   });
   const [scan, setScan] = useState(false);
   const [superMode, setSuperMode] = useState(false);
+  const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [pref, setPref] = useState<PreferenciaSucursal>({
     cadena: null,
@@ -139,6 +141,7 @@ export function Lista({ data, actions }: Props) {
               );
           }
           setNotice(`Agregado: ${items.map((i) => i.name).join(", ")}`);
+          setLastAdded(items[items.length - 1]?.name ?? null);
         }}
       >
         <Row>
@@ -214,7 +217,15 @@ export function Lista({ data, actions }: Props) {
         </div>
       )}
 
-      <Habituales data={data} actions={actions} onAdded={(n) => setNotice(`Agregado: ${n}`)} />
+      <Habituales
+        data={data}
+        actions={actions}
+        lastAdded={lastAdded}
+        onAdded={(n) => {
+          setNotice(`Agregado: ${n}`);
+          setLastAdded(n);
+        }}
+      />
 
       {data.shopping.length > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "stretch", marginTop: 12 }}>
@@ -1925,44 +1936,64 @@ function itemIcon(name: string, cat: string): string {
   return NAME_ICON.find(([re]) => re.test(n))?.[1] ?? CAT_ICON[cat] ?? "🛍️";
 }
 
-/** Lo que el hogar compra más seguido (y, si aún no hay historial, básicos de la casa). */
-function Habituales({ data, actions, onAdded }: { data: AlacenaData; actions: Actions; onAdded: (name: string) => void }) {
+/** Recomendaciones que aprenden de los hábitos del hogar (y básicos si aún no hay historial). */
+function Habituales({ data, actions, onAdded, lastAdded }: { data: AlacenaData; actions: Actions; onAdded: (name: string) => void; lastAdded: string | null }) {
+  const habits = useMemo(() => computeHabits(data), [data]);
   const items = useMemo(() => {
-    const count = new Map<string, { name: string; n: number }>();
-    for (const p of data.purchases) {
-      const k = p.name.trim().toLowerCase();
-      const cur = count.get(k);
-      count.set(k, { name: cur?.name ?? p.name.trim(), n: (cur?.n ?? 0) + 1 });
-    }
-    const fromHistory = [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.name);
-    const names = [...fromHistory, ...STAPLES.filter((s) => !count.has(s.toLowerCase()))];
-    return names.filter((n) => !findByName(data.shopping, n)).slice(0, 12);
-  }, [data.purchases, data.shopping]);
-  if (!items.length) return null;
+    const learned = habits.items.filter((h) => !h.inList && h.score > 0).slice(0, 12);
+    const fill = STAPLES.filter((n) => !findByName(data.shopping, n) && !learned.some((h) => h.key === n.toLowerCase()))
+      .slice(0, Math.max(0, 8 - learned.length))
+      .map((n) => ({ name: n, qty: 1, unit: "unid", price: 0, cat: guessCategory(n).shopping, tag: "", reason: "Básico de la casa" }));
+    return [
+      ...learned.map((h) => ({
+        name: h.name,
+        qty: h.qty,
+        unit: h.unit,
+        price: h.price,
+        cat: h.cat,
+        tag: h.inPantry !== null && h.inPantry <= 0 ? "Se acabó" : h.dueInDays != null && h.dueInDays <= 0 && h.count >= 2 ? "Ya toca" : h.everyDays ? `c/${h.everyDays} días` : "",
+        reason: h.reason,
+      })),
+      ...fill,
+    ];
+  }, [habits, data.shopping]);
+  const pairs = lastAdded ? goesWith(habits, data, lastAdded) : [];
+  const add = (it: { name: string; qty: number; unit: string; price: number; cat: string }) => {
+    play("add");
+    vibrate(10);
+    void actions.addShopping(it.name, it.qty, it.unit, it.price, it.cat);
+    onAdded(it.name);
+  };
+  if (!items.length && !pairs.length) return null;
+  const learnedAny = habits.items.some((h) => h.count >= 2);
   return (
     <div style={{ margin: "12px 0 10px" }}>
-      <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted, marginBottom: 6 }}>
-        {data.purchases.length ? "Tus habituales · un toque para agregar" : "Básicos · un toque para agregar"}
-      </div>
-      <div className="ala-scroll-x" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
-        {items.map((n) => {
-          const cat = guessCategory(n).shopping;
-          return (
-            <button
-              key={n}
-              className="ala-press ala-tile"
-              onClick={() => {
-                play("add");
-                vibrate(10);
-                void actions.addShopping(n, 1, "unid", 0, cat);
-                onAdded(n);
-              }}
-            >
-              <span style={{ fontSize: 22 }}>{itemIcon(n, cat)}</span>
-              <span style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>{n}</span>
+      {pairs.length > 0 && (
+        <div className="ala-view ala-pairs">
+          <span style={{ fontSize: 12.5 }}>🧠 Con {lastAdded!.toLowerCase()} sueles llevar:</span>
+          {pairs.map((n) => (
+            <button key={n} className="ala-chip" onClick={() => add({ name: n, qty: 1, unit: "unid", price: 0, cat: guessCategory(n).shopping })}>
+              + {n}
             </button>
-          );
-        })}
+          ))}
+        </div>
+      )}
+      <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted, marginBottom: 6 }}>
+        {learnedAny ? "🧠 Para ti, según tus compras" : "Básicos · un toque para agregar"}
+      </div>
+      <div className="ala-scroll-x" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "8px 4px 4px" }}>
+        {items.map((it) => (
+          <button key={it.name} className="ala-press ala-tile" title={it.reason} onClick={() => add(it)}>
+            {it.tag && <span className={`ala-tile-tag${it.tag === "Ya toca" || it.tag === "Se acabó" ? " is-hot" : ""}`}>{it.tag}</span>}
+            <span style={{ fontSize: 22 }}>{itemIcon(it.name, it.cat)}</span>
+            <span style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>{it.name}</span>
+            {(it.qty !== 1 || it.unit !== "unid") && (
+              <span style={{ fontSize: 10.5, color: C.textMuted }}>
+                {it.qty} {it.unit}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
     </div>
   );

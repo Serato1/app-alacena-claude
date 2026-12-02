@@ -6,6 +6,7 @@ import { panel } from "../../components/ui";
 import type { MoreView, Tab } from "../MainApp";
 import { activeCountry } from "../../lib/country";
 import { analyze } from "../../lib/tracking";
+import { computeHabits } from "../../lib/habits";
 import { guessCategory } from "../../lib/alacena";
 import { findByName } from "../../lib/assistant";
 import { play, vibrate } from "../../lib/sound";
@@ -311,18 +312,24 @@ function SmartCard({
   newOffers: number;
 }) {
   const items: Insight[] = [];
-  // 1. Se acabó o queda poco y no está en la lista.
-  const missing = data.pantry.filter((p) => p.qty <= 0 && !findByName(data.shopping, p.name)).slice(0, 4);
-  if (missing.length) {
-    const names = missing.map((p) => p.name);
+  // 1. Lo que ya toca comprar según los hábitos del hogar (o se acabó en la despensa).
+  const due = computeHabits(data).due.slice(0, 4);
+  const missing = data.pantry.filter((p) => p.qty <= 0 && !findByName(data.shopping, p.name) && !due.some((h) => h.key === p.name.trim().toLowerCase())).slice(0, Math.max(0, 4 - due.length));
+  const toBuy = [
+    ...due.map((h) => ({ name: h.name, qty: h.qty, unit: h.unit, price: h.price, cat: h.cat })),
+    ...missing.map((p) => ({ name: p.name, qty: 1, unit: "unid", price: 0, cat: guessCategory(p.name).shopping })),
+  ];
+  if (toBuy.length) {
+    const names = toBuy.map((p) => p.name);
+    const learned = due.some((h) => h.count >= 2);
     items.push({
-      icon: "🛒",
-      text: `Se acabó ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`}.`,
+      icon: learned ? "🧠" : "🛒",
+      text: `${learned ? "Según tus compras, ya toca" : "Se acabó"}: ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`}.`,
       action: "Agregar a la lista",
       run: () => {
         play("add");
         vibrate(12);
-        for (const p of missing) void actions.addShopping(p.name, 1, "unid", 0, guessCategory(p.name).shopping);
+        for (const p of toBuy) void actions.addShopping(p.name, p.qty, p.unit, p.price, p.cat);
       },
     });
   }

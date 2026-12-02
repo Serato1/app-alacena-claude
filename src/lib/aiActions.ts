@@ -1,6 +1,7 @@
 // Puente entre el asistente con IA y los datos del hogar.
 import { guessCategory, money, type AlacenaData } from "./alacena";
 import { analyze } from "./tracking";
+import { computeHabits, habitsSummary } from "./habits";
 import { activeCountry } from "./country";
 import { buscarPrecios, buscarProductos } from "./api";
 import { relevance } from "../../shared/text";
@@ -57,6 +58,7 @@ export function buildContext(d: AlacenaData): string {
         return `${t.name} en ${t.store}: ahora ${a.current != null ? money(a.current) : "sin precio"}; veredicto "${a.title}"${a.min ? `; mínimo ${money(a.min.price)}` : ""}${a.avg ? `; promedio ${money(a.avg)}` : ""}${t.targetPrice ? `; objetivo ${money(t.targetPrice)}` : ""}`;
       }),
     )}`,
+    `Hábitos de compra (aprendidos de su historial; úsalos para recomendar y para "¿qué me falta?"): ${habitsSummary(computeHabits(d))}`,
     `Intereses para ofertas: ${fmt([...(d.interests?.interests ?? []).map((k) => INTERESTS.find((i) => i.key === k)?.label ?? k), ...(d.interests?.keywords ?? [])])}`,
     `Recordatorios pendientes: ${fmt(
       d.reminders
