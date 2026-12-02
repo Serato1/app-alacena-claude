@@ -290,9 +290,8 @@ export function MainApp({ householdId, session }: { householdId: string; session
         {content}
       </main>
 
-      <button className="ala-fab ala-press" onClick={() => setAssistant(true)} aria-label="Abrir asistente">
-        <span style={{ fontSize: 20 }}>✨</span>
-        <span>Asistente</span>
+      <button className="ala-fab ala-press" onClick={() => setAssistant(true)} aria-label="Abrir asistente" title="Asistente">
+        ✨
       </button>
 
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length }} />
