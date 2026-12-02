@@ -20,7 +20,7 @@ export default async () => {
   const worker = async () => {
     while (queue.length && Date.now() - start < BUDGET_MS) {
       const q = queue.shift()!;
-      const results = await searchAll(q, true, undefined, 6);
+      const results = await searchAll(q, true, undefined, 10);
       for (const r of results) if (!r.ok) failures[`${r.store}: ${r.reason}`] = (failures[`${r.store}: ${r.reason}`] ?? 0) + 1;
       await saveQuotes(q, bestQuotes(q, results)).catch((e) => console.log("guardar", q, String(e)));
       done++;

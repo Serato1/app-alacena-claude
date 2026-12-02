@@ -27,7 +27,7 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
-  const results = await searchAll(query, force, undefined, 6);
+  const results = await searchAll(query, force, undefined, 10);
   const quotes = bestQuotes(query, results);
   await saveQuotes(query, quotes).catch(() => undefined);
 

@@ -8,7 +8,8 @@ export async function authHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export type Quote = { store: string; productName: string; price: number; url?: string };
+/** listPrice: precio normal si está en oferta. promo: texto de promoción. notedBy/notedAt: precio anotado a mano por el hogar. */
+export type Quote = { store: string; productName: string; price: number; url?: string; listPrice?: number; promo?: string; notedBy?: string | null; notedAt?: number; noteId?: string };
 export type FailedStore = { store: string; url: string; reason?: string };
 export type PriceResult = { quotes: Quote[]; name?: string; updatedAt?: number; failedStores?: FailedStore[]; error?: string };
 

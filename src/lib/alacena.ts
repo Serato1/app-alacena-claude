@@ -240,8 +240,11 @@ export type AlacenaData = {
   activity: ActivityItem[];
   reminders: Reminder[];
   purchases: Purchase[];
+  storePrices: StorePrice[];
 };
-export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [], purchases: [] };
+/** Precio anotado a mano por alguien del hogar (tiendas sin web: 58 Market, Mass, feria...). */
+export type StorePrice = { id: string; store: string; product: string; price: number; notedBy: string | null; notedAt: number };
+export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [], purchases: [], storePrices: [] };
 
 /** Días que faltan para una fecha YYYY-MM-DD (negativo si ya pasó). */
 export function daysUntil(date: string | null): number | null {

@@ -18,7 +18,7 @@ import {
 } from "./alacena";
 
 const num = (v: unknown) => (typeof v === "number" ? v : parseFloat(String(v ?? 0)) || 0);
-const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases"] as const;
+const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases", "store_prices"] as const;
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -38,7 +38,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
         supabase.from(t).select("*").eq("household_id", householdId).order("created_at", { ascending: true });
       const since = new Date();
       since.setMonth(since.getMonth() - 6, 1);
-      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases] = await Promise.all([
+      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases, storePrices] = await Promise.all([
         q("pantry"),
         q("shopping"),
         q("butcher"),
@@ -58,6 +58,12 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           .gte("bought_at", since.toISOString())
           .order("bought_at", { ascending: false })
           .limit(2000),
+        supabase
+          .from("store_prices")
+          .select("*")
+          .eq("household_id", householdId)
+          .order("noted_at", { ascending: false })
+          .limit(500),
       ]);
       // Si la tabla de recordatorios aún no existe, la app sigue funcionando sin ellos.
       for (const r of [pantry, shopping, butcher, wishlist, pets, activity]) if (r.error) throw r.error;
@@ -160,6 +166,14 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           boughtBy: (e.bought_by as string) ?? null,
           boughtAt: new Date(String(e.bought_at)).getTime(),
         })),
+        storePrices: (storePrices.error ? [] : rows(storePrices)).map((e) => ({
+          id: e.id,
+          store: String(e.store ?? ""),
+          product: String(e.product ?? ""),
+          price: num(e.price),
+          notedBy: (e.noted_by as string) ?? null,
+          notedAt: new Date(String(e.noted_at)).getTime(),
+        })),
       });
       setLoaded(true);
       setError("");
@@ -251,6 +265,23 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       row.expiry_notified_on = null;
     }
     await supabase.from("pantry").update(row).eq("id", id).eq("household_id", hh).throwOnError();
+  };
+
+  // ---------- Precios anotados en tiendas sin web (58 Market, Mass, feria...) ----------
+  const addStorePrice = async (store: string, product: string, price: number) => {
+    const s = store.trim().slice(0, 40);
+    const p = product.trim().slice(0, 120);
+    if (!s || !p || !(price > 0)) return;
+    // Un solo precio vigente por tienda y producto: el nuevo reemplaza al anterior.
+    const old = dataRef.current.storePrices.filter((x) => x.store.toLowerCase() === s.toLowerCase() && x.product.toLowerCase() === p.toLowerCase());
+    for (const o of old) await supabase.from("store_prices").delete().eq("id", o.id).eq("household_id", hh).throwOnError();
+    await supabase.from("store_prices").insert({ household_id: hh, store: s, product: p, price: Math.round(price), noted_by: who }).throwOnError();
+    await log("add", `anotó ${p} a $${Math.round(price).toLocaleString("es-CL")} en ${s}`);
+    await load();
+  };
+  const removeStorePrice = async (id: string) => {
+    patch((d) => ({ ...d, storePrices: d.storePrices.filter((x) => x.id !== id) }));
+    await supabase.from("store_prices").delete().eq("id", id).eq("household_id", hh).throwOnError();
   };
 
   // ---------- Recordatorios ----------
@@ -504,6 +535,8 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       toggleReminder: safe(toggleReminder),
       removeReminder: safe(removeReminder),
       removePurchase: safe(removePurchase),
+      addStorePrice: safe(addStorePrice),
+      removeStorePrice: safe(removeStorePrice),
     },
   };
 }

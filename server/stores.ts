@@ -1,13 +1,27 @@
-import { parseSize, sameSize, unitPrice } from "../shared/units.js";
+import { parseSize, sameSize, sortByValue } from "../shared/units.js";
+export { sortByValue };
+import { LIDER_BASE_VARS, LIDER_QUERY } from "./lider-query.js";
 
 // Búsqueda de productos en las tiendas en línea de supermercados chilenos.
 // Se ejecuta en el servidor (funciones de Vercel), nunca en el navegador.
 // Cada tienda es "mejor esfuerzo": si una falla, las demás siguen funcionando.
 
-export type StoreName = "Jumbo" | "Santa Isabel" | "Unimarc" | "Líder" | "aCuenta";
-export const STORES: StoreName[] = ["Jumbo", "Santa Isabel", "Unimarc", "Líder", "aCuenta"];
+export type StoreName = "Líder" | "Tottus" | "Jumbo" | "Santa Isabel" | "Unimarc" | "aCuenta";
+export const STORES: StoreName[] = ["Líder", "Tottus", "Jumbo", "Santa Isabel", "Unimarc", "aCuenta"];
 
-export type Product = { store: StoreName; productName: string; price: number; url?: string };
+/** listPrice: precio normal cuando el producto está en oferta (mayor que price). promo: texto de la promoción ("2 x $2.000"). */
+export type Product = { store: StoreName; productName: string; price: number; url?: string; listPrice?: number; promo?: string };
+
+/** Deja listPrice solo si de verdad es una rebaja. */
+function offer(price: number, list: unknown): number | undefined {
+  const l = toPrice(list);
+  return l > price ? l : undefined;
+}
+function cleanPromo(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const t = v.replace(/\s+/g, " ").trim();
+  return t && t.length <= 80 ? t : undefined;
+}
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -24,7 +38,9 @@ export function storeSearchUrl(store: StoreName, query: string): string {
     case "Unimarc":
       return `https://www.unimarc.cl/search?q=${q}`;
     case "Líder":
-      return `https://super.lider.cl/search?query=${q}`;
+      return `https://www.lider.cl/supermercado/search?q=${q}`;
+    case "Tottus":
+      return `https://www.tottus.cl/tottus-cl/buscar?Ntt=${q}`;
     case "aCuenta":
       return `https://www.acuenta.cl/search?name=${q}`;
   }
@@ -83,9 +99,25 @@ async function searchCencosud(store: "Jumbo" | "Santa Isabel", query: string, li
     if (!name) continue;
     const url = typeof d.url === "string" && d.url.startsWith("http") ? d.url : typeof d.DetailUrl === "string" ? cfg.site + d.DetailUrl : undefined;
     const brand = typeof d.BrandName === "string" && !name.toLowerCase().includes(d.BrandName.toLowerCase()) ? ` ${d.BrandName}` : "";
-    out.push({ store, productName: name + brand, price, url });
+    out.push({ store, productName: name + brand, price, url, listPrice: offer(price, d.listPrice ?? d.originalPrice), promo: cencosudPromo(d.SkuData) });
   }
   return out;
+}
+
+/** SkuData llega como texto JSON; la promoción (si hay) está en promotionData. */
+function cencosudPromo(skuData: unknown): string | undefined {
+  try {
+    const list = (Array.isArray(skuData) ? skuData : [skuData]) as unknown[];
+    for (const raw of list) {
+      const sku = (typeof raw === "string" ? JSON.parse(raw) : raw) as { promotionData?: Record<string, unknown> } | null;
+      const pd = sku?.promotionData;
+      const text = cleanPromo(pd?.promotionShortDescription) ?? cleanPromo(pd?.promotionName);
+      if (text) return text;
+    }
+  } catch {
+    /* sin promoción legible */
+  }
+  return undefined;
 }
 
 // --------------------------------------------------- Unimarc
@@ -146,44 +178,133 @@ async function searchUnimarcBff(query: string, limit: number): Promise<Product[]
   return out;
 }
 
-// --------------------------------------------------- Walmart Chile: Líder y aCuenta
-// Ambas webs entregan los productos dentro de la página (__NEXT_DATA__). Suelen bloquear servidores; se intenta igual.
-function parseNextDataProducts(html: string, store: StoreName, base: string, limit: number): Product[] {
-  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
-  if (!m) throw new Error(`${store} sin datos`);
-  const data = JSON.parse(m[1]) as unknown;
-  const found: Array<Record<string, unknown>> = [];
-  const walk = (node: unknown) => {
-    if (found.length || !node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      const first = node[0] as Record<string, unknown> | undefined;
-      if (first && typeof first === "object" && first.__typename === "Product") {
-        found.push(...(node as Array<Record<string, unknown>>));
-        return;
+// --------------------------------------------------- Líder (Walmart Chile)
+// La web de Líder consulta su API GraphQL con una consulta fija (server/lider-query.ts).
+// Su servidor solo acepta ese texto exacto; si un día la cambia (respuesta 400), se intenta
+// una copia actualizada publicada por un proyecto de código abierto que sigue los cambios de Líder.
+const LIDER_HOST = "https://www.lider.cl";
+const LIDER_QUERY_FALLBACK_URL = "https://raw.githubusercontent.com/Epinogrus-dev/ofertas-chile/main/ofertas/stores/_lider_query.gql";
+let liderQuery = LIDER_QUERY;
+let liderFallbackTried = 0;
+
+function liderVars(query: string, limit: number): Record<string, unknown> {
+  // Reemplaza la palabra de ejemplo en todos los lugares donde aparece (query, searchArgs, searchParams...).
+  const vars = JSON.parse(JSON.stringify(LIDER_BASE_VARS).replace(/"leche"/g, JSON.stringify(query))) as Record<string, unknown>;
+  return { ...vars, page: 1, ps: limit, limit };
+}
+
+async function liderRequest(query: string, limit: number): Promise<Response> {
+  const id = crypto.randomUUID();
+  return fetchWithTimeout(`${LIDER_HOST}/orchestra/graphql`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      "x-o-platform": "rweb",
+      "x-o-bu": "LIDER-CL",
+      "x-o-mart": "B2C",
+      "x-o-segment": "oaoh",
+      "x-o-vertical": "OD",
+      "x-apollo-operation-name": "Search",
+      "x-o-ccm": "server",
+      wm_mp: "true",
+      "wm_qos.correlation_id": id,
+      "x-o-correlation-id": id,
+      origin: LIDER_HOST,
+      referer: `${LIDER_HOST}/`,
+    },
+    body: JSON.stringify({ query: liderQuery, variables: liderVars(query, limit) }),
+  });
+}
+
+type LiderPrice = { price?: unknown; priceString?: string } | null | undefined;
+type LiderItem = {
+  __typename?: string;
+  name?: string;
+  brand?: string;
+  canonicalUrl?: string;
+  availabilityStatusV2?: { value?: string } | null;
+  priceInfo?: { currentPrice?: LiderPrice; listPrice?: LiderPrice; wasPrice?: LiderPrice } | null;
+  badges?: { flags?: Array<{ text?: string; key?: string } | null> | null } | null;
+};
+
+async function searchLider(query: string, limit: number): Promise<Product[]> {
+  const size = Math.max(limit * 2, 12);
+  let res = await liderRequest(query, size);
+  if (res.status === 400 && Date.now() - liderFallbackTried > 60 * 60 * 1000) {
+    liderFallbackTried = Date.now();
+    try {
+      const r = await fetchWithTimeout(LIDER_QUERY_FALLBACK_URL);
+      const text = r.ok ? (await r.text()).trim() : "";
+      if (text.startsWith("query Search") && text !== liderQuery) {
+        liderQuery = text;
+        res = await liderRequest(query, size);
       }
-      node.forEach(walk);
-      return;
+    } catch {
+      /* se informa el error original */
     }
-    Object.values(node).forEach(walk);
-  };
-  walk(data);
+  }
+  if (!res.ok) throw new Error(`Líder ${res.status}`);
+  const json = (await res.json()) as { data?: { search?: { searchResult?: { itemStacks?: Array<{ itemsV2?: LiderItem[] }> } } } };
+  const items = (json.data?.search?.searchResult?.itemStacks ?? []).flatMap((s) => s.itemsV2 ?? []);
   const out: Product[] = [];
-  for (const p of found.slice(0, limit * 2)) {
-    const info = (p.priceInfo ?? {}) as Record<string, unknown>;
-    const current = info.currentPrice as Record<string, unknown> | undefined;
-    const price = toPrice(info.linePrice ?? info.itemPrice ?? current?.price);
-    const name = String(p.name ?? "").trim();
+  for (const p of items) {
+    if (p.__typename && p.__typename !== "Product") continue;
+    const price = toPrice(p.priceInfo?.currentPrice?.price);
+    const name = (p.name ?? "").trim();
     if (!price || !name) continue;
-    out.push({ store, productName: name, price, url: typeof p.canonicalUrl === "string" ? `${base}${p.canonicalUrl}` : undefined });
+    if (p.availabilityStatusV2?.value === "OUT_OF_STOCK") continue;
+    const brand = p.brand && !name.toLowerCase().includes(p.brand.toLowerCase()) ? ` ${p.brand}` : "";
+    const flag = (p.badges?.flags ?? []).map((f) => f?.text).find((t) => t && /x|\$|%|lleva|pack/i.test(t));
+    out.push({
+      store: "Líder",
+      productName: name + brand,
+      price,
+      url: p.canonicalUrl ? `${LIDER_HOST}${p.canonicalUrl.split("?")[0]}` : undefined,
+      listPrice: offer(price, p.priceInfo?.listPrice?.price ?? p.priceInfo?.wasPrice?.price),
+      promo: cleanPromo(flag),
+    });
     if (out.length >= limit) break;
   }
   return out;
 }
 
-async function searchLider(query: string, limit: number): Promise<Product[]> {
-  const res = await fetchWithTimeout(`https://super.lider.cl/search?query=${encodeURIComponent(query)}`, { redirect: "manual" });
-  if (!res.ok) throw new Error(`Líder ${res.status}`);
-  return parseNextDataProducts(await res.text(), "Líder", "https://super.lider.cl", limit);
+// --------------------------------------------------- Tottus (Falabella)
+// La página de búsqueda trae los productos dentro de __NEXT_DATA__.
+type TottusPrice = { type?: string; crossed?: boolean; price?: string[] };
+async function searchTottus(query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout(`https://www.tottus.cl/tottus-cl/buscar?Ntt=${encodeURIComponent(query)}`, {
+    headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+  });
+  if (!res.ok) throw new Error(`Tottus ${res.status}`);
+  const html = await res.text();
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!m) throw new Error("Tottus sin datos");
+  const data = JSON.parse(m[1]) as {
+    props?: { pageProps?: { results?: Array<{ displayName?: string; brand?: string; url?: string; prices?: TottusPrice[]; multipurposeBadges?: Array<{ label?: string }> }> } };
+  };
+  const out: Product[] = [];
+  for (const p of data.props?.pageProps?.results ?? []) {
+    const prices = p.prices ?? [];
+    const current = prices.find((x) => x.type === "internetPrice") ?? prices.find((x) => x.type === "cmrPrice" || x.type === "eventPrice") ?? prices.find((x) => !x.crossed);
+    const normal = prices.find((x) => x.type === "normalPrice" || x.crossed);
+    const price = toPrice(current?.price?.[0]);
+    const name = (p.displayName ?? "").trim();
+    if (!price || !name) continue;
+    const brand = p.brand && !name.toLowerCase().includes(p.brand.toLowerCase()) ? ` ${p.brand}` : "";
+    const badge = (p.multipurposeBadges ?? []).map((b) => b.label).find((t) => t && /\d\s*x\s*\$|%|lleva/i.test(t));
+    out.push({
+      store: "Tottus",
+      productName: name + brand,
+      price,
+      url: p.url,
+      listPrice: normal && normal !== current ? offer(price, normal.price?.[0]) : undefined,
+      promo: cleanPromo(badge),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 async function searchVtex(store: StoreName, base: string, query: string, limit: number): Promise<Product[]> {
@@ -215,18 +336,21 @@ async function searchInstaleap(store: StoreName, clientId: string, storeReferenc
     body: JSON.stringify({
       operationName: "SearchProducts",
       variables: { searchProductsInput: { clientId, storeReference, currentPage: 1, pageSize: Math.max(limit, 6), search: [{ query }] } },
-      query: "query SearchProducts($searchProductsInput: SearchProductsInput!) { searchProducts(searchProductsInput: $searchProductsInput) { products { name price sku slug } } }",
+      query: "query SearchProducts($searchProductsInput: SearchProductsInput!) { searchProducts(searchProductsInput: $searchProductsInput) { products { name price previousPrice promotion { description } } } }",
     }),
   });
   if (!res.ok) throw new Error(`${store} ${res.status}`);
-  const json = (await res.json()) as { data?: { searchProducts?: { products?: Array<{ name?: string; price?: number }> } }; errors?: unknown[] };
+  const json = (await res.json()) as {
+    data?: { searchProducts?: { products?: Array<{ name?: string; price?: number; previousPrice?: number | null; promotion?: { description?: string } | null }> } };
+    errors?: unknown[];
+  };
   if (json.errors?.length) throw new Error(`${store} consulta rechazada`);
   const out: Product[] = [];
   for (const p of json.data?.searchProducts?.products ?? []) {
     const price = toPrice(p.price);
     const name = (p.name ?? "").trim();
     if (!price || !name) continue;
-    out.push({ store, productName: name, price, url: siteSearchUrl + encodeURIComponent(name) });
+    out.push({ store, productName: name, price, url: siteSearchUrl + encodeURIComponent(name), listPrice: offer(price, p.previousPrice), promo: cleanPromo(p.promotion?.description) });
     if (out.length >= limit) break;
   }
   return out;
@@ -244,38 +368,15 @@ export async function searchStore(store: StoreName, query: string, limit = 5): P
       return searchUnimarc(query, limit);
     case "Líder":
       return searchLider(query, limit);
+    case "Tottus":
+      return searchTottus(query, limit);
     case "aCuenta":
       return searchAcuenta(query, limit);
   }
 }
 
-// --------------------------------------------------- Relevancia
-const STOP = new Set(["de", "la", "el", "los", "las", "en", "con", "sin", "y", "para", "x"]);
-export function normalize(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-z0-9 ]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-function tokens(s: string): string[] {
-  return normalize(s)
-    .split(" ")
-    .filter((t) => t.length > 1 && !STOP.has(t))
-    .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t));
-}
-/** Qué fracción de las palabras buscadas aparece en el nombre del producto (0 a 1). */
-export function relevance(query: string, productName: string): number {
-  const q = tokens(query);
-  if (!q.length) return 0;
-  const p = tokens(productName);
-  // Coincidencia exacta, o por prefijo solo entre palabras de 4+ letras ("co" no debe calzar con "colun").
-  const same = (a: string, b: string) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
-  const hits = q.filter((t) => p.some((w) => same(w, t))).length;
-  return hits / q.length;
-}
+export { normalize, relevance } from "../shared/text.js";
+import { normalize, relevance } from "../shared/text.js";
 
 // --------------------------------------------------- Caché en memoria (2 horas)
 const TTL = 5 * 60 * 1000; // 5 minutos: precios casi en tiempo real sin saturar a las tiendas
@@ -343,11 +444,11 @@ export async function readJson<T>(req: Request, maxBytes: number): Promise<T | n
 }
 
 /**
- * Elige los productos que mejor coinciden con la búsqueda (hasta 2 por tienda).
- * Si la búsqueda indica tamaño ("1 kg"), solo compara ese formato. Ordena por precio por kilo/litro
- * cuando todos los productos lo tienen; si no, por precio.
+ * Opciones para lo que buscó la persona: varias marcas y tamaños, de la más conveniente a la menos.
+ * Si la búsqueda indica tamaño ("1 kg"), solo compara ese formato. Ordena por precio por kilo/litro/metro/unidad
+ * cuando la mayoría de los productos lo tienen (los demás van al final, por precio); si no, por precio.
  */
-export function bestQuotes(query: string, results: Array<{ store: StoreName; items: Product[] }>): Product[] {
+export function bestQuotes(query: string, results: Array<{ store: StoreName; items: Product[] }>, perStore = 4, max = 18): Product[] {
   const scored = results.flatMap((r) => r.items.map((p) => ({ p, score: relevance(query, p.productName) })));
   const top = Math.max(0, ...scored.map((x) => x.score));
   if (top < 0.5) return [];
@@ -357,13 +458,20 @@ export function bestQuotes(query: string, results: Array<{ store: StoreName; ite
     const same = pool.filter((x) => sameSize(parseSize(x.p.productName), wanted));
     if (same.length) pool = same;
   }
+  const seen = new Set<string>();
   const out: Product[] = [];
-  for (const r of results) out.push(...pool.filter((x) => x.p.store === r.store).map((x) => x.p).slice(0, 2));
-  const per = out.map((p) => unitPrice(p.price, p.productName));
-  const comparable = per.every((u) => u && u.base === per[0]?.base);
-  return out
-    .map((p, i) => ({ p, key: comparable ? per[i]!.value : p.price }))
-    .sort((a, b) => a.key - b.key)
-    .map((x) => x.p)
-    .slice(0, 8);
+  for (const r of results) {
+    const mine = pool
+      .filter((x) => x.p.store === r.store)
+      .map((x) => x.p)
+      .filter((p) => {
+        const k = `${p.store}|${normalize(p.productName)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .sort((a, b) => a.price - b.price);
+    out.push(...mine.slice(0, perStore));
+  }
+  return sortByValue(out).slice(0, max);
 }
