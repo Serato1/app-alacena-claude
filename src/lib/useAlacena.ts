@@ -408,15 +408,6 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       .throwOnError();
   };
 
-  // ---------- País del hogar (moneda, supermercados y ofertas) ----------
-  const saveCountry = async (code: string | null) => {
-    patch((d) => ({ ...d, interests: { interests: d.interests?.interests ?? [], keywords: d.interests?.keywords ?? [], country: code } }));
-    await supabase
-      .from("household_interests")
-      .upsert({ household_id: hh, country: code, updated_by: who, updated_at: new Date().toISOString() })
-      .throwOnError();
-  };
-
   // ---------- Recordatorios ----------
   const removePurchase = async (id: string) => {
     patch((d) => ({ ...d, purchases: d.purchases.filter((p) => p.id !== id) }));
@@ -671,7 +662,6 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       addStorePrice: safe(addStorePrice),
       trackProduct: safe(trackProduct),
       saveInterests: safe(saveInterests),
-      saveCountry: safe(saveCountry),
       untrackProduct: safe(untrackProduct),
       setTrackTarget: safe(setTrackTarget),
       removeStorePrice: safe(removeStorePrice),

@@ -367,8 +367,7 @@ export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions
       {activeCountry().code !== "CL" && (
         <div style={{ fontSize: 12.5, color: C.text, background: C.blueSoft, borderRadius: 12, padding: "8px 10px", marginBottom: 8, lineHeight: 1.45 }}>
           {activeCountry().flag} Ofertas de supermercados de <b>{activeCountry().name}</b>
-          {activeCountry().stores.length ? ` (${activeCountry().stores.map((s) => s.name).join(", ")})` : ""}, en {activeCountry().currency}. Cambia el país en
-          Más → País.
+          {activeCountry().stores.length ? ` (${activeCountry().stores.map((s) => s.name).join(", ")})` : ""}, en {activeCountry().currency}. Detectamos tu país automáticamente.
         </div>
       )}
       <div className="ala-scroll-x" style={{ display: activeCountry().code === "CL" ? "flex" : "none", gap: 6, overflowX: "auto", paddingBottom: 4 }}>

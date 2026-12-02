@@ -24,7 +24,7 @@ sonidos y vibración, PWA instalable que abre sin conexión, todo sincronizado e
 
 ## Países
 
-Cada hogar tiene un país (se detecta solo y se cambia en **Más → País**). Define la moneda y las fuentes:
+El país se **detecta automáticamente** al entrar (por la conexión a internet; si no, por la zona horaria del celular). Define la moneda y las fuentes:
 
 - 🇨🇱 Chile: Líder, Tottus, Jumbo, Santa Isabel, aCuenta, Unimarc, Descuentos Rata, Knasta y SoloTodo.
 - 🇦🇷 Argentina, 🇵🇪 Perú, 🇨🇴 Colombia, 🇲🇽 México, 🇧🇷 Brasil, 🇨🇷 Costa Rica, 🇬🇹 Guatemala, 🇵🇦 Panamá, 🇸🇻 El Salvador,
