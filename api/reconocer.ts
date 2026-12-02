@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { json, readJson } from "../server/stores.js";
 
 // POST /api/reconocer  { imageDataUrl: "data:image/jpeg;base64,..." } -> { name?, barcode?, error? }
-// Requiere la variable de entorno ANTHROPIC_API_KEY en Vercel.
+// Usa ANTHROPIC_API_KEY: en Netlify la inyecta AI Gateway automáticamente; en Vercel se agrega a mano.
 const SCHEMA = {
   type: "object",
   properties: {
@@ -24,25 +24,26 @@ export async function POST(req: Request): Promise<Response> {
 
   try {
     const client = new Anthropic();
-    const response = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 2000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "image", source: { type: "base64", media_type: m[1] as "image/jpeg" | "image/png" | "image/webp", data: m[2] } },
-            {
-              type: "text",
-              text: "Identifica el producto de supermercado de esta foto para agregarlo a una lista de compras. Responde con su nombre corto (ej: \"Leche entera Colun 1 L\") y el código de barras si se lee completo.",
-            },
-          ],
-        },
-      ],
-    });
+    const mediaType = m[1] as "image/jpeg" | "image/png" | "image/webp";
+    const prompt =
+      'Identifica el producto de supermercado de esta foto para agregarlo a una lista de compras. Responde con su nombre corto (ej: "Leche entera Colun 1 L") y el código de barras si se lee completo.';
+    const content = () => [
+      { type: "image" as const, source: { type: "base64" as const, media_type: mediaType, data: m[2] } },
+      { type: "text" as const, text: prompt },
+    ];
+    const outputConfig = { effort: "low" as const, format: { type: "json_schema" as const, schema: SCHEMA } };
+    // En Netlify AI Gateway (ANTHROPIC_BASE_URL inyectada) no pasan cabeceras beta: se usa la llamada estándar.
+    // Con una clave propia de Anthropic se activa además el respaldo automático ante rechazos.
+    const response = process.env.ANTHROPIC_BASE_URL
+      ? await client.messages.create({ model: "claude-opus-5-5", max_tokens: 2000, output_config: outputConfig, messages: [{ role: "user", content: content() }] })
+      : await client.beta.messages.create({
+          model: "claude-opus-5-5",
+          max_tokens: 2000,
+          betas: ["server-side-fallback-2026-07-01"],
+          fallbacks: "default",
+          output_config: outputConfig,
+          messages: [{ role: "user", content: content() }],
+        });
     if (response.stop_reason === "refusal") return json({ error: "No pudimos reconocer esta foto." });
     const text = response.content.find((b) => b.type === "text");
     if (!text || text.type !== "text") return json({ error: "No reconocimos el producto, intenta otra foto" });

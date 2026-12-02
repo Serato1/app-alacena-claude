@@ -85,7 +85,43 @@ async function searchCencosud(store: "Jumbo" | "Santa Isabel", query: string, li
 }
 
 // --------------------------------------------------- Unimarc
+// Respaldo: catálogo público VTEX de la web de Unimarc.
+async function searchUnimarcVtex(query: string, limit: number): Promise<Product[]> {
+  const res = await fetchWithTimeout(
+    `https://www.unimarc.cl/api/catalog_system/pub/products/search?ft=${encodeURIComponent(query)}&_from=0&_to=${limit - 1}`,
+  );
+  if (!res.ok) throw new Error(`Unimarc VTEX ${res.status}`);
+  const json = (await res.json()) as Array<{
+    productName?: string;
+    brand?: string;
+    link?: string;
+    items?: Array<{ sellers?: Array<{ commertialOffer?: { Price?: number; AvailableQuantity?: number } }> }>;
+  }>;
+  const out: Product[] = [];
+  for (const p of json ?? []) {
+    const offer = p.items?.[0]?.sellers?.[0]?.commertialOffer;
+    const price = toPrice(offer?.Price);
+    const name = (p.productName ?? "").trim();
+    if (!price || !name || offer?.AvailableQuantity === 0) continue;
+    const brand = p.brand && !name.toLowerCase().includes(p.brand.toLowerCase()) ? ` ${p.brand}` : "";
+    out.push({ store: "Unimarc", productName: name + brand, price, url: p.link });
+  }
+  return out;
+}
+
 async function searchUnimarc(query: string, limit: number): Promise<Product[]> {
+  try {
+    return await searchUnimarcBff(query, limit);
+  } catch (e) {
+    try {
+      return await searchUnimarcVtex(query, limit);
+    } catch (e2) {
+      throw new Error(`${e instanceof Error ? e.message : e}; ${e2 instanceof Error ? e2.message : e2}`);
+    }
+  }
+}
+
+async function searchUnimarcBff(query: string, limit: number): Promise<Product[]> {
   const res = await fetchWithTimeout("https://bff-unimarc-ecommerce.unimarc.cl/catalog/product/search", {
     method: "POST",
     headers: { "content-type": "application/json", channel: "UNIMARC", source: "web", version: "1.0.0" },
@@ -199,9 +235,9 @@ export async function searchAll(query: string, force: boolean, stores: StoreName
     stores.map(async (store) => {
       try {
         const items = await cached(`${store}:${normalize(query)}:${limit}`, force, () => searchStore(store, query, limit));
-        return { store, items, ok: true };
-      } catch {
-        return { store, items: [] as Product[], ok: false };
+        return { store, items, ok: true, reason: undefined as string | undefined };
+      } catch (e) {
+        return { store, items: [] as Product[], ok: false, reason: e instanceof Error ? e.message.slice(0, 120) : "error" };
       }
     }),
   );
@@ -244,4 +280,15 @@ export async function readJson<T>(req: Request, maxBytes: number): Promise<T | n
   } catch {
     return null;
   }
+}
+
+/** Elige los productos que mejor coinciden con la búsqueda (hasta 2 por tienda), ordenados por precio. */
+export function bestQuotes(query: string, results: Array<{ store: StoreName; items: Product[] }>): Product[] {
+  const scored = results.flatMap((r) => r.items.map((p) => ({ p, score: relevance(query, p.productName) })));
+  const top = Math.max(0, ...scored.map((x) => x.score));
+  const out: Product[] = [];
+  if (top >= 0.5) {
+    for (const r of results) out.push(...scored.filter((x) => x.p.store === r.store && x.score >= top - 1e-9).map((x) => x.p).slice(0, 2));
+  }
+  return out.sort((a, b) => a.price - b.price).slice(0, 8);
 }

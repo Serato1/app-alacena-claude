@@ -119,7 +119,13 @@ function Login({ initialError }: { initialError: string }) {
       if (res.error) throw res.error;
       if (!google) setSent(true);
     } catch (e) {
-      setError(errorMessage(e));
+      const msg = errorMessage(e);
+      const status = (e as { status?: number })?.status;
+      setError(
+        status === 429 || /rate limit|too many|security purposes/i.test(msg)
+          ? "Se enviaron muchos correos en poco tiempo. Espera unos minutos o entra con Google, que es inmediato."
+          : msg,
+      );
     } finally {
       setBusy(false);
     }

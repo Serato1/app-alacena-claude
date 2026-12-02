@@ -1,7 +1,7 @@
 // Llamadas a las funciones del servidor (/api/*) y a Open Food Facts.
 
 export type Quote = { store: string; productName: string; price: number; url?: string };
-export type FailedStore = { store: string; url: string };
+export type FailedStore = { store: string; url: string; reason?: string };
 export type PriceResult = { quotes: Quote[]; name?: string; updatedAt?: number; failedStores?: FailedStore[]; error?: string };
 
 export type CompareStore = { store: string; found: number; cheapestCount: number; totalWithFallback: number };

@@ -13,6 +13,7 @@ import type { Actions } from "../../lib/useAlacena";
 import { buscarPrecios, compararSupermercados, type CompareResult, type PriceResult } from "../../lib/api";
 import { COMUNAS, guardarSucursal, leerSucursal, sucursalPorId, sucursalesDe, type PreferenciaSucursal } from "../../lib/sucursales";
 import { useHouseholdId } from "../../auth/household";
+import { priceKey, useBestPrices, usePriceUpdates } from "../../lib/prices";
 import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
 import {
@@ -63,6 +64,7 @@ function Lista({ data, actions }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => setPref(leerSucursal(householdId)), [householdId]);
+  const bestPrices = useBestPrices(data.shopping.map((i) => i.name));
 
   function addFromCamera(name: string) {
     const n = name.trim();
@@ -219,8 +221,47 @@ function Lista({ data, actions }: Props) {
                   </button>
                   <DeleteButton onClick={() => void actions.removeShopping(item)} label={`Eliminar ${item.name}`} />
                 </div>
+                {(() => {
+                  const bp = bestPrices[priceKey(item.name)];
+                  if (!bp) return null;
+                  const cheaper = item.price > 0 && bp.price < item.price;
+                  return (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginTop: -4,
+                        marginBottom: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: C.blue,
+                        background: C.blueSoft,
+                        borderRadius: 10,
+                        padding: "6px 10px",
+                      }}
+                    >
+                      <span style={{ flex: 1 }}>
+                        💲 Mejor precio ahora: <b>{money(bp.price)}</b> en {bp.store}
+                        {cheaper ? ` · ${money(item.price - bp.price)} menos que tu precio` : ""}
+                      </span>
+                      {bp.price !== item.price && (
+                        <button
+                          className="ala-press"
+                          onClick={() => {
+                            play("pop");
+                            void actions.updateShopping(item.id, { price: bp.price });
+                          }}
+                          style={{ border: "none", background: C.blue, color: "#fff", borderRadius: 8, padding: "4px 8px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+                        >
+                          Usar
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
                 {hint && (
-                  <div style={{ marginTop: -4, marginBottom: 8 }}>
+                  <div style={{ marginTop: -2, marginBottom: 8 }}>
                     <HintBox hint={hint} />
                   </div>
                 )}
@@ -469,6 +510,11 @@ function PriceResults({ query, onUsePrice, inList }: { query: string; onUsePrice
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
+  // Cuando el barrido automático guarda precios nuevos, se refresca al instante.
+  usePriceUpdates(q, () => {
+    if (q.length >= 3) void fetchPrices(false, true);
+  });
+
   // Actualización automática mientras la pantalla está visible.
   useEffect(() => {
     if (q.length < 3) return;
@@ -577,7 +623,9 @@ function PriceResults({ query, onUsePrice, inList }: { query: string; onUsePrice
           · toca para buscar directo en su web.
         </div>
       )}
-      <div style={{ fontSize: 11, color: C.textMuted, marginTop: 10 }}>Precios de las tiendas en línea, no de una sucursal específica.</div>
+      <div style={{ fontSize: 11, color: C.textMuted, marginTop: 10 }}>
+        Precios de las tiendas en línea, no de una sucursal. Los productos de tu lista se revisan automáticamente cada 10 minutos.
+      </div>
     </div>
   );
 }
