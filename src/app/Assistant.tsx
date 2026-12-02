@@ -74,6 +74,9 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
   const say = (m: Msg) => setMsgs((x) => [...x, m]);
 
   // ------------------------------------------------ Con IA
+  // Motivo por el que la IA no respondió la última vez (para explicarlo en modo básico).
+  const aiFailRef = useRef<"sin_ia" | "red" | "sesion" | "limite" | "error" | null>(null);
+
   async function askAI(q: string, audio?: { mimeType: string; data: string }): Promise<boolean> {
     const history = [...msgsRef.current, { from: "user" as const, text: q }]
       .slice(-12)
@@ -86,17 +89,29 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
         body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio }),
       });
     } catch {
+      aiFailRef.current = "red";
       return false;
     }
     if (res.status === 501) {
+      aiFailRef.current = "sin_ia";
       setStatus({ ai: false, voice: false });
       return false;
     }
+    if (res.status === 401) {
+      aiFailRef.current = "sesion";
+      return false;
+    }
     if (res.status === 429) {
+      aiFailRef.current = "limite";
       say({ from: "bot", text: "Usé mucho la IA en poco rato 😅 Espera un minuto. Mientras tanto te respondo en modo básico." });
       return false;
     }
-    if (!res.ok) return false;
+    if (!res.ok) {
+      aiFailRef.current = "error";
+      return false;
+    }
+    aiFailRef.current = null;
+    if (status?.ai !== true) setStatus({ ai: true, voice: true });
     const out = (await res.json()) as { reply: string; transcript?: string; actions: AIAction[] };
     if (audio && out.transcript) {
       setMsgs((x) => {
@@ -270,15 +285,25 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
         }
         break;
       }
-      default:
+      default: {
         play("error");
+        const why = aiFailRef.current;
+        const reason =
+          why === "red"
+            ? "No pude conectarme con la IA (revisa tu señal o internet)."
+            : why === "sesion"
+              ? "Tu sesión expiró: cierra sesión y vuelve a entrar para usar la IA."
+              : why === "limite"
+                ? "La IA está en pausa por un minuto por uso intenso."
+                : why === "error"
+                  ? "La IA no respondió esta vez; intenta de nuevo en un momento."
+                  : "La IA no está activada en esta app.";
         say({
           from: "bot",
-          text: status?.ai
-            ? "No pude responder ahora. Intenta de nuevo en un momento."
-            : "En modo básico entiendo órdenes como “agrega 2 kilos de arroz”, “cámbiame la carne a 600 gr”, “¿tengo huevos?” o “¿qué me falta?”. Para preguntas libres y recordatorios hay que activar la IA gratuita.",
+          text: `${reason} Mientras tanto entiendo órdenes como “agrega 2 kilos de arroz”, “cámbiame la carne a 600 gr”, “¿tengo huevos?” o “¿qué me falta?”.`,
           chips: ["Ayuda"],
         });
+      }
     }
   }
 
@@ -289,7 +314,8 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
     setText("");
     setBusy(true);
     try {
-      if (status?.ai) {
+      // Siempre se intenta primero con la IA; solo si el servidor confirma que no hay IA se omite.
+      if (status?.ai !== false || aiFailRef.current !== "sin_ia") {
         const ok = await askAI(q, audio);
         if (ok) return;
       }
