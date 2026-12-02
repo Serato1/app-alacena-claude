@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { ArrowRight, Mail, ShieldCheck } from "lucide-react";
 import { supabase, supabaseConfigured } from "../lib/supabase";
 import { errorMessage } from "../lib/alacena";
 import { Logo } from "../components/Logo";
 import { HouseholdGate } from "./HouseholdGate";
+import { TURNSTILE_SITE_KEY, formatWait, loadTurnstile, looksLikeBot, recordAttempt, waitMs } from "./loginGuard";
 
 type Render = (householdId: string, session: Session) => ReactNode;
 
@@ -106,16 +107,66 @@ function Login({ initialError }: { initialError: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
   const [sent, setSent] = useState(false);
+  const [trap, setTrap] = useState(""); // campo trampa: invisible para personas, los bots lo llenan
+  const shownAt = useRef(Date.now());
+  const [captcha, setCaptcha] = useState("");
+  const captchaBox = useRef<HTMLDivElement>(null);
+  const captchaId = useRef<string | undefined>(undefined);
+  const [, tick] = useState(0);
+
+  // Verificación anti bots de Cloudflare (solo si está configurada).
+  useEffect(() => {
+    let alive = true;
+    void loadTurnstile().then((t) => {
+      if (!alive || !t || !captchaBox.current) return;
+      captchaId.current = t.render(captchaBox.current, {
+        sitekey: TURNSTILE_SITE_KEY,
+        language: "es",
+        callback: (tok: string) => setCaptcha(tok),
+        "expired-callback": () => setCaptcha(""),
+      });
+    });
+    const timer = window.setInterval(() => tick((x) => x + 1), 1000); // refresca la cuenta regresiva
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const wait = waitMs();
 
   async function signIn(google: boolean) {
-    setBusy(true);
     setError("");
     setSent(false);
+    if (!google) {
+      if (looksLikeBot(trap, shownAt.current)) {
+        // A un bot no se le dice nada útil.
+        setSent(true);
+        return;
+      }
+      if (wait > 0) {
+        setError(`Por seguridad, espera ${formatWait(wait)} antes de pedir otro enlace. O entra con Google, que es inmediato.`);
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()) || email.length > 254) {
+        setError("Revisa tu correo: parece que está incompleto.");
+        return;
+      }
+      if (TURNSTILE_SITE_KEY && !captcha) {
+        setError("Espera un segundo a que termine la verificación de seguridad.");
+        return;
+      }
+    }
+    setBusy(true);
     try {
       const redirectTo = window.location.origin + "/";
+      if (!google) recordAttempt();
       const res = google
         ? await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo } })
-        : await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: redirectTo } });
+        : await supabase.auth.signInWithOtp({
+            email: email.trim().toLowerCase(),
+            options: { emailRedirectTo: redirectTo, ...(captcha ? { captchaToken: captcha } : {}) },
+          });
       if (res.error) throw res.error;
       if (!google) setSent(true);
     } catch (e) {
@@ -128,6 +179,10 @@ function Login({ initialError }: { initialError: string }) {
       );
     } finally {
       setBusy(false);
+      if (captchaId.current) {
+        (window as unknown as { turnstile?: { reset: (id?: string) => void } }).turnstile?.reset(captchaId.current);
+        setCaptcha("");
+      }
     }
   }
 
@@ -155,10 +210,22 @@ function Login({ initialError }: { initialError: string }) {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="tu@correo.com"
+          maxLength={254}
         />
-        <button className="ha-button" disabled={busy}>
+        <input
+          type="text"
+          name="website"
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          value={trap}
+          onChange={(e) => setTrap(e.target.value)}
+          style={{ position: "absolute", left: "-10000px", width: 1, height: 1, opacity: 0 }}
+        />
+        {TURNSTILE_SITE_KEY && <div ref={captchaBox} style={{ margin: "10px 0", minHeight: 65 }} />}
+        <button className="ha-button" disabled={busy || wait > 0}>
           <Mail size={18} />
-          {busy ? "Conectando…" : "Recibir enlace para entrar"}
+          {busy ? "Conectando…" : wait > 0 ? `Espera ${formatWait(wait)} para otro enlace` : "Recibir enlace para entrar"}
           {!busy && <ArrowRight size={18} />}
         </button>
       </form>

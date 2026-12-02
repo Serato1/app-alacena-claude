@@ -286,6 +286,16 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <MenuGroup>
           <MenuItem icon="🔒" title="Privacidad y condiciones" desc="Cómo cuidamos tus datos" onClick={() => (window.location.href = "/privacidad")} />
           <MenuItem icon="🚪" title="Cerrar sesión" desc="Salir de esta cuenta en este dispositivo" onClick={ui.signOut} danger />
+          <MenuItem
+            icon="🛡️"
+            title="Cerrar sesión en todos los dispositivos"
+            desc="Si perdiste un teléfono o crees que alguien entró"
+            onClick={() => {
+              if (!confirm("Se cerrará tu sesión en todos los teléfonos y computadores. ¿Continuar?")) return;
+              void supabase.auth.signOut({ scope: "global" }).finally(() => window.location.reload());
+            }}
+            danger
+          />
         </MenuGroup>
       </Page>
     );

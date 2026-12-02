@@ -28,6 +28,19 @@ function originAllowed(req: Request): boolean {
   }
 }
 
+// Programas automáticos conocidos (scrapers, scripts). La app siempre llama desde un navegador.
+const BOT_UA = /(curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|java\/|okhttp|libwww|scrapy|httpclient|node-fetch|axios|postman|insomnia|headlesschrome|phantomjs|selenium|puppeteer|playwright|bot\b|crawler|spider)/i;
+
+/** ¿La llamada viene de un navegador, desde la propia app? */
+function looksAutomated(req: Request): boolean {
+  const ua = req.headers.get("user-agent") ?? "";
+  if (!ua || ua.length < 20 || BOT_UA.test(ua)) return true;
+  // Los navegadores modernos indican desde dónde viene la llamada; otro sitio = rechazo.
+  const site = req.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return true;
+  return false;
+}
+
 /** Devuelve el id del usuario si el token de sesión es válido; si no, null. */
 export async function getUserId(req: Request): Promise<string | null> {
   const auth = req.headers.get("authorization") ?? "";
@@ -75,6 +88,7 @@ export function rateLimited(key: string, perMinute: number, perDay: number): boo
 /** Exige sesión válida y respeta el límite de uso. Devuelve una respuesta de error o el id del usuario. */
 export async function guard(req: Request, name: string, perMinute: number, perDay: number): Promise<Response | string> {
   if (!originAllowed(req)) return json({ error: "Origen no permitido." }, 403);
+  if (looksAutomated(req)) return json({ error: "Acceso no permitido." }, 403);
   const userId = await getUserId(req);
   if (!userId) return json({ error: "Inicia sesión para usar esta función." }, 401);
   if (rateLimited(`${name}:${userId}`, perMinute, perDay)) return json({ error: "limite" }, 429);
