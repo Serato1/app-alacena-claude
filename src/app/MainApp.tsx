@@ -13,9 +13,10 @@ import { Actividad, Deseos, Mascotas } from "./tabs/Hogar";
 import { Assistant } from "./Assistant";
 import { Gastos } from "./Extras";
 import { NotifyButton, ThemeRow } from "./Settings";
+import { Ofertas, useNewOffersCount } from "./Ofertas";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
-type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "ofertas";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -25,6 +26,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [editingProfile, setEditingProfile] = useState(false);
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
+  const newOffers = useNewOffersCount();
   const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
   const [assistant, setAssistant] = useState(false);
   const [homeMenu, setHomeMenu] = useState(false);
@@ -136,7 +138,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const active = ui.households.find((h) => h.id === ui.activeId);
 
   let content: ReactNode;
-  if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} />;
+  if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} newOffers={newOffers} />;
   else if (tab === "lista")
     content = (
       <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
@@ -163,6 +165,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <div className="ala-view" key={preciosView}>
           {preciosView === "buscar" ? <Precios data={data} actions={actions} /> : <Donde data={data} />}
         </div>
+      </Page>
+    );
+  else if (more === "ofertas")
+    content = (
+      <Page title="Ofertas" subtitle="Descuentos de internet, actualizados solos." onBack={() => setMore(null)}>
+        <Ofertas data={data} />
       </Page>
     );
   else if (more === "mascotas")
@@ -219,6 +227,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={active ? `Hogar: ${active.name}` : undefined}>
         <MenuGroup>
+          <MenuItem
+            icon="🔥"
+            title="Ofertas"
+            desc={newOffers > 0 ? `${newOffers} nuevas desde tu última visita` : "Descuentos Rata, Knasta y más tiendas"}
+            onClick={() => setMore("ofertas")}
+          />
           <MenuItem icon="💰" title="Gastos del mes" desc="Cuánto gastan y en qué" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
           <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
@@ -294,7 +308,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
         ✨
       </button>
 
-      <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length }} />
+      <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, mas: newOffers }} />
 
       {assistant && <Assistant data={data} actions={actions} onClose={() => setAssistant(false)} />}
       {homeMenu && (
@@ -447,13 +461,13 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "mas", label: "Más", icon: "☰" },
 ];
 
-function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; counts: { lista: number } }) {
+function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; counts: { lista: number; mas: number } }) {
   return (
     <nav aria-label="Secciones" className="ala-tabbar">
       <div className="ala-tabbar-inner">
         {TABS.map((t) => {
           const active = tab === t.id;
-          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : null;
+          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : t.id === "mas" && counts.mas > 0 && tab !== "mas" ? counts.mas : null;
           return (
             <button
               className={`ala-tab ala-press${active ? " is-active" : ""}`}

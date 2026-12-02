@@ -2,7 +2,7 @@ import { C, CATEGORY_COLORS, daysUntil, expiryText, money, timeAgo, type Alacena
 import { NotifyButton } from "../Settings";
 import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
-import type { Tab } from "../MainApp";
+import type { MoreView, Tab } from "../MainApp";
 
 const LOW_STOCK = 1;
 const label = {
@@ -14,9 +14,23 @@ const label = {
   marginBottom: 10,
 };
 
-type Go = (t: Tab, sub?: "mascotas" | "deseos" | "actividad" | null) => void;
+type Go = (t: Tab, sub?: MoreView) => void;
 
-export function Inicio({ data, actions, profileName, onGo, onAssistant }: { data: AlacenaData; actions: Actions; profileName: string | null; onGo: Go; onAssistant: () => void }) {
+export function Inicio({
+  data,
+  actions,
+  profileName,
+  onGo,
+  onAssistant,
+  newOffers,
+}: {
+  data: AlacenaData;
+  actions: Actions;
+  profileName: string | null;
+  onGo: Go;
+  onAssistant: () => void;
+  newOffers: number;
+}) {
   const low = data.pantry.filter((p) => p.qty <= LOW_STOCK).sort((a, b) => a.qty - b.qty);
   const total = data.shopping.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
   const noPrice = data.shopping.filter((i) => !i.price).length;
@@ -40,6 +54,17 @@ export function Inicio({ data, actions, profileName, onGo, onAssistant }: { data
         <ActionTile icon="💲" title="Precios" desc="Comparar supermercados" color={C.gold} bg={C.goldSoft} onClick={() => onGo("precios")} />
         <ActionTile icon="✨" title="Asistente" desc="Escribe o habla" color={C.clay} bg={C.claySoft} onClick={onAssistant} />
       </div>
+      <button className="ala-offers-banner ala-press" onClick={() => onGo("mas", "ofertas")}>
+        <span style={{ fontSize: 24 }}>🔥</span>
+        <span style={{ flex: 1, textAlign: "left" }}>
+          <span style={{ display: "block", fontWeight: 800, fontSize: 15 }}>Ofertas de hoy</span>
+          <span style={{ display: "block", fontSize: 12.5, opacity: 0.85 }}>
+            {newOffers > 0 ? `${newOffers} nuevas · Descuentos Rata, Knasta y más` : "Descuentos Rata, Knasta, Mercado Libre y más"}
+          </span>
+        </span>
+        {newOffers > 0 && <span className="ala-badge" style={{ position: "static" }}>{newOffers > 99 ? "99+" : newOffers}</span>}
+        <span style={{ fontSize: 18 }}>›</span>
+      </button>
 
 
 
