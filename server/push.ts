@@ -13,6 +13,38 @@ async function rpc<T>(fn: string, body: unknown): Promise<T> {
   return (text ? JSON.parse(text) : null) as T;
 }
 
+/** Envía una lista de avisos ya preparados por la base de datos (filas con endpoint y texto). */
+export async function sendRows(rows: Row[]): Promise<{ sent: number; failed: number; removed: number }> {
+  const token = process.env.PRICE_SWEEP_TOKEN;
+  const privateKey = process.env.VAPID_PRIVATE_KEY;
+  if (!token || !privateKey || !rows.length) return { sent: 0, failed: 0, removed: 0 };
+  webpush.setVapidDetails("https://mi-alacena-app.netlify.app", VAPID_PUBLIC_KEY, privateKey);
+  let sent = 0;
+  let failed = 0;
+  let removed = 0;
+  await Promise.all(
+    rows.map(async (r) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } },
+          JSON.stringify({ title: r.title, body: r.body, tag: r.tag, url: "/" }),
+          { TTL: 60 * 60 * 12 },
+        );
+        sent++;
+      } catch (e) {
+        const status = (e as { statusCode?: number }).statusCode;
+        if (status === 404 || status === 410) {
+          await rpc("remove_push_subscription", { p_token: token, p_endpoint: r.endpoint }).catch(() => undefined);
+          removed++;
+        } else failed++;
+      }
+    }),
+  );
+  return { sent, failed, removed };
+}
+
+export type PushRow = Row;
+
 export async function sendDueNotifications(): Promise<{ sent: number; failed: number; removed: number }> {
   const token = process.env.PRICE_SWEEP_TOKEN;
   const privateKey = process.env.VAPID_PRIVATE_KEY;

@@ -18,7 +18,21 @@ import {
 } from "./alacena";
 
 const num = (v: unknown) => (typeof v === "number" ? v : parseFloat(String(v ?? 0)) || 0);
-const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases", "store_prices"] as const;
+const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases", "store_prices", "tracked_products", "price_points"] as const;
+
+/** Datos para empezar a seguir el precio de un producto. */
+export type TrackInput = {
+  name: string;
+  store: string;
+  source: "super" | "knasta";
+  knastaKid?: string;
+  query: string;
+  url?: string;
+  image?: string;
+  price: number;
+  listPrice?: number;
+  hints?: { prevPrice?: number; prevDay?: string; bestPrice?: number; bestDay?: string };
+};
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -38,7 +52,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
         supabase.from(t).select("*").eq("household_id", householdId).order("created_at", { ascending: true });
       const since = new Date();
       since.setMonth(since.getMonth() - 6, 1);
-      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases, storePrices] = await Promise.all([
+      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases, storePrices, tracked, points] = await Promise.all([
         q("pantry"),
         q("shopping"),
         q("butcher"),
@@ -64,6 +78,14 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           .eq("household_id", householdId)
           .order("noted_at", { ascending: false })
           .limit(500),
+        q("tracked_products"),
+        supabase
+          .from("price_points")
+          .select("*")
+          .eq("household_id", householdId)
+          .gte("seen_at", since.toISOString())
+          .order("seen_at", { ascending: true })
+          .limit(5000),
       ]);
       // Si la tabla de recordatorios aún no existe, la app sigue funcionando sin ellos.
       for (const r of [pantry, shopping, butcher, wishlist, pets, activity]) if (r.error) throw r.error;
@@ -174,6 +196,35 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           notedBy: (e.noted_by as string) ?? null,
           notedAt: new Date(String(e.noted_at)).getTime(),
         })),
+        tracked: (tracked.error ? [] : rows(tracked)).map((e) => ({
+          id: e.id,
+          name: String(e.name),
+          store: String(e.store),
+          source: e.source === "knasta" ? "knasta" : "super",
+          knastaKid: (e.knasta_kid as string) ?? null,
+          query: String(e.query ?? e.name),
+          url: (e.url as string) ?? null,
+          image: (e.image as string) ?? null,
+          targetPrice: e.target_price != null ? num(e.target_price) : null,
+          lastPrice: e.last_price != null ? num(e.last_price) : null,
+          hints: {
+            prevPrice: e.hint_prev_price != null ? num(e.hint_prev_price) : null,
+            prevDay: (e.hint_prev_day as string) ?? null,
+            bestPrice: e.hint_best_price != null ? num(e.hint_best_price) : null,
+            bestDay: (e.hint_best_day as string) ?? null,
+          },
+          lastCheckedAt: e.last_checked_at ? new Date(String(e.last_checked_at)).getTime() : null,
+          missingSince: e.missing_since ? new Date(String(e.missing_since)).getTime() : null,
+          addedBy: (e.added_by as string) ?? null,
+          createdAt: new Date(String(e.created_at)).getTime(),
+        })),
+        pricePoints: (points.error ? [] : rows(points)).map((e) => ({
+          id: e.id,
+          trackedId: String(e.tracked_id),
+          price: num(e.price),
+          listPrice: e.list_price != null ? num(e.list_price) : null,
+          seenAt: new Date(String(e.seen_at)).getTime(),
+        })),
       });
       setLoaded(true);
       setError("");
@@ -282,6 +333,49 @@ export function useAlacena(profile: Profile | null, householdId: string) {
   const removeStorePrice = async (id: string) => {
     patch((d) => ({ ...d, storePrices: d.storePrices.filter((x) => x.id !== id) }));
     await supabase.from("store_prices").delete().eq("id", id).eq("household_id", hh).throwOnError();
+  };
+
+  // ---------- Seguimiento de precios ----------
+  const trackProduct = async (p: TrackInput) => {
+    const exists = dataRef.current.tracked.find((t) => (p.knastaKid && t.knastaKid === p.knastaKid) || (t.store === p.store && t.name.toLowerCase() === p.name.toLowerCase()));
+    if (exists) return;
+    const { data: row } = await supabase
+      .from("tracked_products")
+      .insert({
+        household_id: hh,
+        name: p.name.slice(0, 200),
+        store: p.store.slice(0, 60),
+        source: p.source,
+        knasta_kid: p.knastaKid ?? null,
+        query: (p.query || p.name).slice(0, 120),
+        url: p.url?.slice(0, 600) ?? null,
+        image: p.image?.slice(0, 600) ?? null,
+        last_price: p.price,
+        last_checked_at: new Date().toISOString(),
+        hint_prev_price: p.hints?.prevPrice ?? null,
+        hint_prev_day: p.hints?.prevDay ?? null,
+        hint_best_price: p.hints?.bestPrice ?? null,
+        hint_best_day: p.hints?.bestDay ?? null,
+        added_by: who,
+      })
+      .select("id")
+      .single()
+      .throwOnError();
+    const id = (row as { id: string }).id;
+    await supabase
+      .from("price_points")
+      .insert({ tracked_id: id, household_id: hh, price: p.price, list_price: p.listPrice && p.listPrice > p.price ? p.listPrice : null })
+      .throwOnError();
+    await log("add", `empezó a seguir el precio de ${p.name} (${p.store})`);
+    await load();
+  };
+  const untrackProduct = async (id: string) => {
+    patch((d) => ({ ...d, tracked: d.tracked.filter((t) => t.id !== id), pricePoints: d.pricePoints.filter((x) => x.trackedId !== id) }));
+    await supabase.from("tracked_products").delete().eq("id", id).eq("household_id", hh).throwOnError();
+  };
+  const setTrackTarget = async (id: string, target: number | null) => {
+    patch((d) => ({ ...d, tracked: d.tracked.map((t) => (t.id === id ? { ...t, targetPrice: target } : t)) }));
+    await supabase.from("tracked_products").update({ target_price: target }).eq("id", id).eq("household_id", hh).throwOnError();
   };
 
   // ---------- Recordatorios ----------
@@ -536,6 +630,9 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       removeReminder: safe(removeReminder),
       removePurchase: safe(removePurchase),
       addStorePrice: safe(addStorePrice),
+      trackProduct: safe(trackProduct),
+      untrackProduct: safe(untrackProduct),
+      setTrackTarget: safe(setTrackTarget),
       removeStorePrice: safe(removeStorePrice),
     },
   };

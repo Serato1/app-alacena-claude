@@ -90,3 +90,20 @@ export async function nombrePorCodigo(code: string): Promise<string | null> {
     return null;
   }
 }
+
+/** Producto de otras tiendas (Falabella, Paris, Mercado Libre...) vía Knasta, con pistas de historial. */
+export type StoreProduct = {
+  kid: string;
+  store: string;
+  title: string;
+  brand?: string;
+  price: number;
+  prevPrice?: number;
+  prevDay?: string;
+  bestPrice?: number;
+  bestDay?: string;
+  isBest?: boolean;
+  image?: string;
+  url: string;
+};
+export const buscarProductos = (query: string) => post<{ products: StoreProduct[]; error?: string }>("/api/productos", { query });

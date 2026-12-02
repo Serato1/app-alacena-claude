@@ -2,6 +2,7 @@
 // Fuentes públicas, siempre con su enlace original y su nombre visible:
 //  - Descuentos Rata: su canal público de Telegram (t.me/s/descuentosrata). Se mantienen sus enlaces rata.link.
 //  - Knasta: ofertas destacadas de su portada (Falabella, Paris, Ripley, Líder, Mercado Libre y otras tiendas).
+import { toKnastaProduct, type KnastaProduct } from "./knasta.js";
 // Mercado Libre directo bloquea a los servidores; sus ofertas llegan a través de estas fuentes.
 
 export type Offer = {
@@ -19,6 +20,8 @@ export type Offer = {
   /** Enlace a la publicación original (Telegram). */
   sourceUrl?: string;
   postedAt: number;
+  /** Solo Knasta: datos para seguir el precio del producto. */
+  knasta?: KnastaProduct;
 };
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -105,7 +108,7 @@ async function fetchRata(pages = 3): Promise<Offer[]> {
 }
 
 // --------------------------------------------------- Knasta
-type KnastaItem = {
+type KnastaItem = Parameters<typeof toKnastaProduct>[0] & {
   kid?: string;
   retail_label?: string;
   title?: string;
@@ -150,6 +153,7 @@ async function fetchKnasta(): Promise<Offer[]> {
       pct,
       image: it.image,
       url: it.url,
+      knasta: toKnastaProduct(it) ?? undefined,
       // Knasta solo informa el día: se ubica al comienzo de ese día para no tapar las publicaciones recientes.
       postedAt: y ? Date.UTC(y, mo - 1, d, 3) : Date.now() - 86_400_000,
     });

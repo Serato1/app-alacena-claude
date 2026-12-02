@@ -14,9 +14,10 @@ import { Assistant } from "./Assistant";
 import { Gastos } from "./Extras";
 import { NotifyButton, ThemeRow } from "./Settings";
 import { Ofertas, useNewOffersCount } from "./Ofertas";
+import { Seguimiento } from "./Seguimiento";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "ofertas";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "ofertas" | "seguimiento";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -170,7 +171,13 @@ export function MainApp({ householdId, session }: { householdId: string; session
   else if (more === "ofertas")
     content = (
       <Page title="Ofertas" subtitle="Descuentos de internet, actualizados solos." onBack={() => setMore(null)}>
-        <Ofertas data={data} />
+        <Ofertas data={data} actions={actions} />
+      </Page>
+    );
+  else if (more === "seguimiento")
+    content = (
+      <Page title="Seguimiento de precios" subtitle="Te avisamos cuando bajan y si conviene comprar." onBack={() => setMore(null)}>
+        <Seguimiento data={data} actions={actions} />
       </Page>
     );
   else if (more === "mascotas")
@@ -232,6 +239,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
             title="Ofertas"
             desc={newOffers > 0 ? `${newOffers} nuevas desde tu última visita` : "Descuentos Rata, Knasta y más tiendas"}
             onClick={() => setMore("ofertas")}
+          />
+          <MenuItem
+            icon="📈"
+            title="Seguimiento de precios"
+            desc={data.tracked.length ? `${data.tracked.length} ${data.tracked.length === 1 ? "producto" : "productos"} · ¿sube o baja?` : "Sigue un producto y te avisamos si baja"}
+            onClick={() => setMore("seguimiento")}
           />
           <MenuItem icon="💰" title="Gastos del mes" desc="Cuánto gastan y en qué" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />

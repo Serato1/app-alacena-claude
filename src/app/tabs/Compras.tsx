@@ -10,14 +10,28 @@ import {
   type ShoppingItem,
 } from "../../lib/alacena";
 import type { Actions } from "../../lib/useAlacena";
-import { buscarPrecios, compararSupermercados, type CompareResult, type PriceResult, type Quote } from "../../lib/api";
-import { COMUNAS, guardarSucursal, leerSucursal, sucursalPorId, sucursalesDe, type PreferenciaSucursal } from "../../lib/sucursales";
+import {
+  buscarPrecios,
+  compararSupermercados,
+  type CompareResult,
+  type PriceResult,
+  type Quote,
+} from "../../lib/api";
+import {
+  COMUNAS,
+  guardarSucursal,
+  leerSucursal,
+  sucursalPorId,
+  sucursalesDe,
+  type PreferenciaSucursal,
+} from "../../lib/sucursales";
 import { useHouseholdId } from "../../auth/household";
 import { priceKey, useBestPrices, usePriceUpdates } from "../../lib/prices";
 import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
 import { QuickAdd } from "../../components/QuickAdd";
 import { SuperMode } from "../Extras";
+import { FollowButton, trackFromQuote } from "../Seguimiento";
 import { parseSize, sortByValue, unitPrice } from "../../../shared/units";
 import { relevance } from "../../../shared/text";
 import { findByName } from "../../lib/assistant";
@@ -42,11 +56,21 @@ type Props = { data: AlacenaData; actions: Actions };
 // ---------------------------------------------------------------- Lista
 export function Lista({ data, actions }: Props) {
   const householdId = useHouseholdId();
-  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", price: "", cat: "Otros" });
+  const [form, setForm] = useState({
+    name: "",
+    qty: "",
+    unit: "unid",
+    price: "",
+    cat: "Otros",
+  });
   const [scan, setScan] = useState(false);
   const [superMode, setSuperMode] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [pref, setPref] = useState<PreferenciaSucursal>({ cadena: null, comuna: null, sucursalId: null });
+  const [pref, setPref] = useState<PreferenciaSucursal>({
+    cadena: null,
+    comuna: null,
+    sucursalId: null,
+  });
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => setPref(leerSucursal(householdId)), [householdId]);
@@ -73,12 +97,23 @@ export function Lista({ data, actions }: Props) {
     setForm({ name: "", qty: "", unit: form.unit, price: "", cat: form.cat });
   }
 
-  const total = data.shopping.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
+  const total = data.shopping.reduce(
+    (s, i) => s + (i.price || 0) * (i.qty || 1),
+    0,
+  );
   const noPrice = data.shopping.filter((i) => !i.price).length;
   const known = new Set(SHOPPING_CATEGORIES);
   const groups = [
-    ...SHOPPING_CATEGORIES.filter((c) => c !== "Otros").map((cat) => ({ cat, items: data.shopping.filter((i) => i.cat === cat) })),
-    { cat: "Otros", items: data.shopping.filter((i) => i.cat === "Otros" || !known.has(i.cat)) },
+    ...SHOPPING_CATEGORIES.filter((c) => c !== "Otros").map((cat) => ({
+      cat,
+      items: data.shopping.filter((i) => i.cat === cat),
+    })),
+    {
+      cat: "Otros",
+      items: data.shopping.filter(
+        (i) => i.cat === "Otros" || !known.has(i.cat),
+      ),
+    },
   ].filter((g) => g.items.length);
 
   return (
@@ -89,57 +124,143 @@ export function Lista({ data, actions }: Props) {
         onAdd={(items) => {
           for (const it of items) {
             const existing = findByName(data.shopping, it.name);
-            if (existing) void actions.updateShopping(existing.id, { qty: +(existing.qty + it.qty).toFixed(2) });
-            else void actions.addShopping(it.name, it.qty, it.unit, 0, guessCategory(it.name).shopping);
+            if (existing)
+              void actions.updateShopping(existing.id, {
+                qty: +(existing.qty + it.qty).toFixed(2),
+              });
+            else
+              void actions.addShopping(
+                it.name,
+                it.qty,
+                it.unit,
+                0,
+                guessCategory(it.name).shopping,
+              );
           }
           setNotice(`Agregado: ${items.map((i) => i.name).join(", ")}`);
         }}
       >
         <Row>
-          <Field placeholder="Producto" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v, cat: guessCategory(v).shopping })} flex={2} />
-          <Field placeholder="Cant." label="Cantidad" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} type="number" flex={1} />
+          <Field
+            placeholder="Producto"
+            label="Producto"
+            value={form.name}
+            onChange={(v) =>
+              setForm({ ...form, name: v, cat: guessCategory(v).shopping })
+            }
+            flex={2}
+          />
+          <Field
+            placeholder="Cant."
+            label="Cantidad"
+            value={form.qty}
+            onChange={(v) => setForm({ ...form, qty: v })}
+            type="number"
+            flex={1}
+          />
         </Row>
         <Row>
-          <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={SHOPPING_UNITS} flex={1} />
-          <Field placeholder="Precio $" label="Precio unitario" value={form.price} onChange={(v) => setForm({ ...form, price: v })} type="number" flex={1} />
+          <Select
+            label="Unidad"
+            value={form.unit}
+            onChange={(v) => setForm({ ...form, unit: v })}
+            options={SHOPPING_UNITS}
+            flex={1}
+          />
+          <Field
+            placeholder="Precio $"
+            label="Precio unitario"
+            value={form.price}
+            onChange={(v) => setForm({ ...form, price: v })}
+            type="number"
+            flex={1}
+          />
         </Row>
         <Row>
-          <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={SHOPPING_CATEGORIES} flex={1} />
+          <Select
+            label="Categoría"
+            value={form.cat}
+            onChange={(v) => setForm({ ...form, cat: v })}
+            options={SHOPPING_CATEGORIES}
+            flex={1}
+          />
         </Row>
         <HintBox hint={pantryHint(form.name, data.pantry)} />
-        <PrimaryButton onClick={add} label="Agregar con estos detalles" color={C.blue} />
+        <PrimaryButton
+          onClick={add}
+          label="Agregar con estos detalles"
+          color={C.blue}
+        />
       </QuickAdd>
 
-      <button className="ala-link" style={{ color: C.clay, marginTop: 10 }} onClick={() => setScan(!scan)}>
-        {scan ? "Cerrar cámara" : "📷 Agregar con la cámara (foto o código de barras)"}
+      <button
+        className="ala-link"
+        style={{ color: C.clay, marginTop: 10 }}
+        onClick={() => setScan(!scan)}
+      >
+        {scan
+          ? "Cerrar cámara"
+          : "📷 Agregar con la cámara (foto o código de barras)"}
       </button>
       {scan && <CameraCapture mode="add" onDetect={addFromCamera} />}
 
       {notice && (
-        <div className="ala-view" style={{ fontSize: 12.5, color: C.text, marginTop: 6 }}>
+        <div
+          className="ala-view"
+          style={{ fontSize: 12.5, color: C.text, marginTop: 6 }}
+        >
           {notice}
         </div>
       )}
 
       {data.shopping.length > 0 && (
-        <button className="ala-press ala-super-btn" onClick={() => setSuperMode(true)}>
+        <button
+          className="ala-press ala-super-btn"
+          onClick={() => setSuperMode(true)}
+        >
           🛒 Voy al súper · modo compra
         </button>
       )}
-      {superMode && <SuperMode data={data} actions={actions} householdId={householdId} onClose={() => setSuperMode(false)} />}
+      {superMode && (
+        <SuperMode
+          data={data}
+          actions={actions}
+          householdId={householdId}
+          onClose={() => setSuperMode(false)}
+        />
+      )}
 
-      {data.shopping.length === 0 && <Empty text="No tienes nada pendiente por comprar." />}
+      {data.shopping.length === 0 && (
+        <Empty text="No tienes nada pendiente por comprar." />
+      )}
 
       {data.shopping.length > 0 && (
         <div
           className="ala-hero"
-          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: C.headerText, borderRadius: 16, padding: "13px 16px", marginTop: 16 }}
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            color: C.headerText,
+            borderRadius: 16,
+            padding: "13px 16px",
+            marginTop: 16,
+          }}
         >
           <span style={{ fontSize: 13, color: C.headerSub, fontWeight: 600 }}>
             Total lista
             {noPrice > 0 && (
-              <span style={{ display: "block", fontSize: 11.5, fontWeight: 500, marginTop: 2 }}>
-                {noPrice === 1 ? "1 producto sin precio" : `${noPrice} productos sin precio`}
+              <span
+                style={{
+                  display: "block",
+                  fontSize: 11.5,
+                  fontWeight: 500,
+                  marginTop: 2,
+                }}
+              >
+                {noPrice === 1
+                  ? "1 producto sin precio"
+                  : `${noPrice} productos sin precio`}
               </span>
             )}
           </span>
@@ -149,12 +270,29 @@ export function Lista({ data, actions }: Props) {
 
       {groups.map((g) => (
         <div style={{ marginTop: 18 }} key={g.cat}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, color: CATEGORY_COLORS[g.cat] ?? C.textMuted }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: 8,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 800,
+                textTransform: "uppercase",
+                letterSpacing: 1,
+                color: CATEGORY_COLORS[g.cat] ?? C.textMuted,
+              }}
+            >
               {g.cat}
             </span>
             <span style={{ fontSize: 12, fontWeight: 700, color: C.textMuted }}>
-              {money(g.items.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0))}
+              {money(
+                g.items.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0),
+              )}
             </span>
           </div>
           {g.items.map((item) => {
@@ -174,7 +312,10 @@ export function Lista({ data, actions }: Props) {
               );
             }
             const rawHint = pantryHint(item.name, data.pantry);
-            const hint = rawHint && rawHint.text.startsWith("No hay en la despensa") ? null : rawHint;
+            const hint =
+              rawHint && rawHint.text.startsWith("No hay en la despensa")
+                ? null
+                : rawHint;
             return (
               <div key={item.id}>
                 <div className="ala-card" style={rowCard}>
@@ -187,21 +328,59 @@ export function Lista({ data, actions }: Props) {
                     }}
                     title="Marcar como comprado"
                     aria-label={`Marcar ${item.name} como comprado`}
-                    style={{ width: 26, height: 26, borderRadius: "50%", border: `2px solid ${C.blue}`, background: "transparent", marginRight: 4, cursor: "pointer", flexShrink: 0 }}
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: "50%",
+                      border: `2px solid ${C.blue}`,
+                      background: "transparent",
+                      marginRight: 4,
+                      cursor: "pointer",
+                      flexShrink: 0,
+                    }}
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>{item.name}</div>
-                    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 3, fontSize: 13, color: C.textMuted }}>
-                      <QtyStepper item={item} onChange={(qty) => void actions.updateShopping(item.id, { qty })} />
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>
+                      {item.name}
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 6,
+                        marginTop: 3,
+                        fontSize: 13,
+                        color: C.textMuted,
+                      }}
+                    >
+                      <QtyStepper
+                        item={item}
+                        onChange={(qty) =>
+                          void actions.updateShopping(item.id, { qty })
+                        }
+                      />
                       <span>
                         {item.price ? (
                           <>
-                            {money(item.price)}/{item.unit} · <b style={{ color: C.text }}>{money(item.price * item.qty)}</b>
+                            {money(item.price)}/{item.unit} ·{" "}
+                            <b style={{ color: C.text }}>
+                              {money(item.price * item.qty)}
+                            </b>
                           </>
                         ) : (
                           <button
                             onClick={() => setEditing(item.id)}
-                            style={{ border: "none", background: "transparent", color: C.blue, fontWeight: 700, padding: 0, cursor: "pointer", fontSize: 13, textDecoration: "underline" }}
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: C.blue,
+                              fontWeight: 700,
+                              padding: 0,
+                              cursor: "pointer",
+                              fontSize: 13,
+                              textDecoration: "underline",
+                            }}
                           >
                             poner precio
                           </button>
@@ -218,11 +397,22 @@ export function Lista({ data, actions }: Props) {
                     }}
                     title="Editar"
                     aria-label={`Editar ${item.name}`}
-                    style={{ width: 34, height: 34, borderRadius: 10, border: `1px solid ${C.border}`, background: C.inputBg, cursor: "pointer", fontSize: 14 }}
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      border: `1px solid ${C.border}`,
+                      background: C.inputBg,
+                      cursor: "pointer",
+                      fontSize: 14,
+                    }}
                   >
                     ✏️
                   </button>
-                  <DeleteButton onClick={() => void actions.removeShopping(item)} label={`Eliminar ${item.name}`} />
+                  <DeleteButton
+                    onClick={() => void actions.removeShopping(item)}
+                    label={`Eliminar ${item.name}`}
+                  />
                 </div>
                 {(() => {
                   const bp = bestPrices[priceKey(item.name)];
@@ -245,17 +435,31 @@ export function Lista({ data, actions }: Props) {
                       }}
                     >
                       <span style={{ flex: 1 }}>
-                        💲 Mejor precio ahora: <b>{money(bp.price)}</b> en {bp.store}
-                        {cheaper ? ` · ${money(item.price - bp.price)} menos que tu precio` : ""}
+                        💲 Mejor precio ahora: <b>{money(bp.price)}</b> en{" "}
+                        {bp.store}
+                        {cheaper
+                          ? ` · ${money(item.price - bp.price)} menos que tu precio`
+                          : ""}
                       </span>
                       {bp.price !== item.price && (
                         <button
                           className="ala-press"
                           onClick={() => {
                             play("pop");
-                            void actions.updateShopping(item.id, { price: bp.price });
+                            void actions.updateShopping(item.id, {
+                              price: bp.price,
+                            });
                           }}
-                          style={{ border: "none", background: C.blue, color: "#fff", borderRadius: 8, padding: "4px 8px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+                          style={{
+                            border: "none",
+                            background: C.blue,
+                            color: "#fff",
+                            borderRadius: 8,
+                            padding: "4px 8px",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            cursor: "pointer",
+                          }}
                         >
                           Usar
                         </button>
@@ -274,13 +478,28 @@ export function Lista({ data, actions }: Props) {
         </div>
       ))}
       {data.shopping.length > 0 && (
-        <div style={{ fontSize: 12, color: C.textMuted, marginTop: 10, textAlign: "center" }}>Toca el círculo para pasarlo a tu alacena</div>
+        <div
+          style={{
+            fontSize: 12,
+            color: C.textMuted,
+            marginTop: 10,
+            textAlign: "center",
+          }}
+        >
+          Toca el círculo para pasarlo a tu alacena
+        </div>
       )}
     </div>
   );
 }
 
-function QtyStepper({ item, onChange }: { item: ShoppingItem; onChange: (qty: number) => void }) {
+function QtyStepper({
+  item,
+  onChange,
+}: {
+  item: ShoppingItem;
+  onChange: (qty: number) => void;
+}) {
   const step = item.unit === "unid" || item.unit === "paquete" ? 1 : 0.5;
   function change(delta: number) {
     const next = +(item.qty + delta).toFixed(2);
@@ -303,13 +522,31 @@ function QtyStepper({ item, onChange }: { item: ShoppingItem; onChange: (qty: nu
   } as const;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-      <button className="ala-press" style={b} onClick={() => change(-step)} disabled={item.qty <= step} aria-label={`Quitar ${step} a ${item.name}`}>
+      <button
+        className="ala-press"
+        style={b}
+        onClick={() => change(-step)}
+        disabled={item.qty <= step}
+        aria-label={`Quitar ${step} a ${item.name}`}
+      >
         –
       </button>
-      <span style={{ minWidth: 54, textAlign: "center", fontWeight: 700, color: C.text }}>
+      <span
+        style={{
+          minWidth: 54,
+          textAlign: "center",
+          fontWeight: 700,
+          color: C.text,
+        }}
+      >
         {item.qty} {item.unit}
       </span>
-      <button className="ala-press" style={b} onClick={() => change(step)} aria-label={`Agregar ${step} a ${item.name}`}>
+      <button
+        className="ala-press"
+        style={b}
+        onClick={() => change(step)}
+        aria-label={`Agregar ${step} a ${item.name}`}
+      >
         +
       </button>
     </span>
@@ -322,7 +559,9 @@ function EditShopping({
   onCancel,
 }: {
   item: ShoppingItem;
-  onSave: (c: Pick<ShoppingItem, "name" | "qty" | "unit" | "price" | "cat">) => void;
+  onSave: (
+    c: Pick<ShoppingItem, "name" | "qty" | "unit" | "price" | "cat">,
+  ) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(item.name);
@@ -336,16 +575,55 @@ function EditShopping({
     <div className="ala-card" style={{ ...rowCard, display: "block" }}>
       <Row>
         <Field placeholder="Nombre" value={name} onChange={setName} flex={2} />
-        <Field placeholder="Cant." value={qty} onChange={setQty} type="number" flex={1} />
+        <Field
+          placeholder="Cant."
+          value={qty}
+          onChange={setQty}
+          type="number"
+          flex={1}
+        />
       </Row>
       <Row>
-        <Select label="Unidad" value={unit} onChange={setUnit} options={SHOPPING_UNITS.includes(unit) ? SHOPPING_UNITS : [unit, ...SHOPPING_UNITS]} flex={1} />
-        <Field placeholder="Precio unit. $" value={price} onChange={setPrice} type="number" flex={1} />
+        <Select
+          label="Unidad"
+          value={unit}
+          onChange={setUnit}
+          options={
+            SHOPPING_UNITS.includes(unit)
+              ? SHOPPING_UNITS
+              : [unit, ...SHOPPING_UNITS]
+          }
+          flex={1}
+        />
+        <Field
+          placeholder="Precio unit. $"
+          value={price}
+          onChange={setPrice}
+          type="number"
+          flex={1}
+        />
       </Row>
       <Row>
-        <Select label="Categoría" value={cat} onChange={setCat} options={SHOPPING_CATEGORIES.includes(cat) ? SHOPPING_CATEGORIES : [cat, ...SHOPPING_CATEGORIES]} flex={1} />
+        <Select
+          label="Categoría"
+          value={cat}
+          onChange={setCat}
+          options={
+            SHOPPING_CATEGORIES.includes(cat)
+              ? SHOPPING_CATEGORIES
+              : [cat, ...SHOPPING_CATEGORIES]
+          }
+          flex={1}
+        />
       </Row>
-      <div style={{ fontSize: 13, fontWeight: 700, color: C.blue, margin: "6px 0 10px" }}>
+      <div
+        style={{
+          fontSize: 13,
+          fontWeight: 700,
+          color: C.blue,
+          margin: "6px 0 10px",
+        }}
+      >
         Total: {money(p * (q || 1))}
         <span style={{ fontWeight: 500, color: C.textMuted }}>
           {" "}
@@ -356,16 +634,36 @@ function EditShopping({
         <button
           className="ala-press"
           onClick={() => {
-            if (name.trim()) onSave({ name: name.trim(), qty: q || 1, unit, price: p, cat });
+            if (name.trim())
+              onSave({ name: name.trim(), qty: q || 1, unit, price: p, cat });
           }}
-          style={{ flex: 1, padding: "10px 0", borderRadius: 12, border: "none", background: C.blue, color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+          style={{
+            flex: 1,
+            padding: "10px 0",
+            borderRadius: 12,
+            border: "none",
+            background: C.blue,
+            color: "#fff",
+            fontWeight: 700,
+            fontSize: 14,
+            cursor: "pointer",
+          }}
         >
           Guardar cambios
         </button>
         <button
           className="ala-press"
           onClick={onCancel}
-          style={{ padding: "10px 16px", borderRadius: 12, border: `1px solid ${C.border}`, background: C.inputBg, color: C.textMuted, fontWeight: 600, fontSize: 14, cursor: "pointer" }}
+          style={{
+            padding: "10px 16px",
+            borderRadius: 12,
+            border: `1px solid ${C.border}`,
+            background: C.inputBg,
+            color: C.textMuted,
+            fontWeight: 600,
+            fontSize: 14,
+            cursor: "pointer",
+          }}
         >
           Cancelar
         </button>
@@ -379,17 +677,41 @@ const AUTO_REFRESH_MS = 2 * 60 * 1000;
 
 export function Precios({ data, actions }: Props) {
   const [query, setQuery] = useState("");
-  const suggestions = [...new Set(data.shopping.map((i) => i.name))].slice(0, 12);
+  const suggestions = [...new Set(data.shopping.map((i) => i.name))].slice(
+    0,
+    12,
+  );
   return (
     <div>
       <FormCard accent={C.blue}>
         <Row>
-          <Field placeholder="¿Qué buscas? ej: papel higiénico, leche, arroz" value={query} onChange={setQuery} flex={1} />
+          <Field
+            placeholder="¿Qué buscas? ej: papel higiénico, leche, arroz"
+            value={query}
+            onChange={setQuery}
+            flex={1}
+          />
         </Row>
         {suggestions.length > 0 && (
           <>
-            <div style={{ fontSize: 11.5, color: C.textMuted, margin: "2px 0 6px" }}>De tu lista de compras:</div>
-            <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: C.textMuted,
+                margin: "2px 0 6px",
+              }}
+            >
+              De tu lista de compras:
+            </div>
+            <div
+              className="ala-scroll-x"
+              style={{
+                display: "flex",
+                gap: 6,
+                overflowX: "auto",
+                paddingBottom: 2,
+              }}
+            >
               {suggestions.map((n) => (
                 <button
                   key={n}
@@ -428,11 +750,15 @@ export function Precios({ data, actions }: Props) {
         actions={actions}
         onUsePrice={(name, price) => {
           vibrate(12);
-          const existing = data.shopping.find((i) => i.name.toLowerCase() === query.trim().toLowerCase());
+          const existing = data.shopping.find(
+            (i) => i.name.toLowerCase() === query.trim().toLowerCase(),
+          );
           if (existing) void actions.updateShopping(existing.id, { price });
           else void actions.addShopping(name, 1, "unid", price);
         }}
-        inList={data.shopping.some((i) => i.name.toLowerCase() === query.trim().toLowerCase())}
+        inList={data.shopping.some(
+          (i) => i.name.toLowerCase() === query.trim().toLowerCase(),
+        )}
       />
     </div>
   );
@@ -454,13 +780,21 @@ function ago(ts: number, now: number) {
   return `hace ${Math.floor(s / 60)} min`;
 }
 
-const NOTE_STORES = ["58 Market", "Tiendas Mass", "Feria", "Almacén del barrio", "Líder (sucursal)"];
+const NOTE_STORES = [
+  "58 Market",
+  "Tiendas Mass",
+  "Feria",
+  "Almacén del barrio",
+  "Líder (sucursal)",
+];
 const SHOW_FIRST = 8;
 
 /** ¿El nombre indica un pack de varias unidades? ("6 x 350 ml", "18 un", "40 rollos") */
 function isPack(name: string): boolean {
   const t = name.toLowerCase();
-  const m = t.match(/(\d+)\s*x\s*\d/) ?? t.match(/(\d+)\s*(?:un|und|unid|unidades|uds?|rollos?)\b/);
+  const m =
+    t.match(/(\d+)\s*x\s*\d/) ??
+    t.match(/(\d+)\s*(?:un|und|unid|unidades|uds?|rollos?)\b/);
   return !!m && parseInt(m[1], 10) >= 2;
 }
 
@@ -469,8 +803,30 @@ function daysAgo(ts: number): string {
   return d <= 0 ? "hoy" : d === 1 ? "ayer" : `hace ${d} días`;
 }
 
-function Chip({ children, color, bg }: { children: React.ReactNode; color: string; bg: string }) {
-  return <span style={{ fontSize: 10, fontWeight: 800, color, background: bg, borderRadius: 6, padding: "2px 6px", whiteSpace: "nowrap" }}>{children}</span>;
+function Chip({
+  children,
+  color,
+  bg,
+}: {
+  children: React.ReactNode;
+  color: string;
+  bg: string;
+}) {
+  return (
+    <span
+      style={{
+        fontSize: 10,
+        fontWeight: 800,
+        color,
+        background: bg,
+        borderRadius: 6,
+        padding: "2px 6px",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {children}
+    </span>
+  );
 }
 
 function PriceResults({
@@ -506,7 +862,8 @@ function PriceResults({
     for (const x of r.quotes) {
       const k = `${x.store}|${x.productName}`;
       const before = prev.current[k];
-      if (before && before !== x.price) diff[k] = x.price > before ? "up" : "down";
+      if (before && before !== x.price)
+        diff[k] = x.price > before ? "up" : "down";
       prev.current[k] = x.price;
     }
     setChanged(diff);
@@ -564,7 +921,8 @@ function PriceResults({
   useEffect(() => {
     if (q.length < 3) return;
     const tick = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) void fetchPrices(false, true);
+      if (document.visibilityState === "visible" && navigator.onLine)
+        void fetchPrices(false, true);
     };
     const t = setInterval(tick, AUTO_REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
@@ -578,18 +936,31 @@ function PriceResults({
   if (q.length < 3) return null;
   // Precios anotados por el hogar (58 Market, feria...) que calzan con la búsqueda.
   const noted: Quote[] = data.storePrices
-    .filter((n) => relevance(q, n.product) >= 0.5 || relevance(n.product, q) >= 0.75)
-    .map((n) => ({ store: n.store, productName: n.product, price: n.price, notedBy: n.notedBy, notedAt: n.notedAt, noteId: n.id }));
+    .filter(
+      (n) => relevance(q, n.product) >= 0.5 || relevance(n.product, q) >= 0.75,
+    )
+    .map((n) => ({
+      store: n.store,
+      productName: n.product,
+      price: n.price,
+      notedBy: n.notedBy,
+      notedAt: n.notedAt,
+      noteId: n.id,
+    }));
   const all = sortByValue([...(result?.quotes ?? []), ...noted]);
   const stores = [...new Set(all.map((x) => x.store))];
-  const filtered = storeFilter === "Todas" ? all : all.filter((x) => x.store === storeFilter);
+  const filtered =
+    storeFilter === "Todas" ? all : all.filter((x) => x.store === storeFilter);
   const quotes = showAll ? filtered : filtered.slice(0, SHOW_FIRST);
   const failedStores = result?.failedStores ?? [];
   const bestKey = all[0] ? `${all[0].store}|${all[0].productName}` : "";
   // Pack conveniente: trae varias unidades y su precio por unidad/kilo/metro está bajo el promedio.
   const units = all.map((x) => unitPrice(x.price, x.productName));
   const baseCount = new Map<string, number[]>();
-  units.forEach((u) => u && baseCount.set(u.base, [...(baseCount.get(u.base) ?? []), u.value]));
+  units.forEach(
+    (u) =>
+      u && baseCount.set(u.base, [...(baseCount.get(u.base) ?? []), u.value]),
+  );
   const avg = (b: string) => {
     const v = baseCount.get(b) ?? [];
     return v.length >= 3 ? v.reduce((x, y) => x + y, 0) / v.length : null;
@@ -614,10 +985,36 @@ function PriceResults({
 
   return (
     <div className="ala-card" style={{ ...panel, marginTop: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
         <div>
-          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: C.blue }}>Precios en vivo</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: C.textMuted, marginTop: 3 }}>
+          <div
+            style={{
+              fontSize: 12,
+              fontWeight: 800,
+              letterSpacing: 1,
+              textTransform: "uppercase",
+              color: C.blue,
+            }}
+          >
+            Precios en vivo
+          </div>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 11.5,
+              color: C.textMuted,
+              marginTop: 3,
+            }}
+          >
             <span className="ala-live" />
             {loading
               ? "Consultando supermercados…"
@@ -633,26 +1030,57 @@ function PriceResults({
             play("tap");
             void fetchPrices(true, true);
           }}
-          style={{ border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 10, padding: "6px 10px", fontSize: 11.5, fontWeight: 700, color: C.textMuted, cursor: "pointer", flexShrink: 0 }}
+          style={{
+            border: `1px solid ${C.border}`,
+            background: C.inputBg,
+            borderRadius: 10,
+            padding: "6px 10px",
+            fontSize: 11.5,
+            fontWeight: 700,
+            color: C.textMuted,
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
         >
           ↻ Actualizar
         </button>
       </div>
-      {result?.name && <div style={{ fontSize: 12, color: C.text, marginTop: 8 }}>Producto detectado: <b>{result.name}</b></div>}
-      {loading && <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>Buscando precios de “{q}”…</div>}
+      {result?.name && (
+        <div style={{ fontSize: 12, color: C.text, marginTop: 8 }}>
+          Producto detectado: <b>{result.name}</b>
+        </div>
+      )}
+      {loading && (
+        <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
+          Buscando precios de “{q}”…
+        </div>
+      )}
       {!loading && all.length === 0 && (
         <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
-          {result?.error ?? (failed ? "No pudimos consultar los precios ahora. Intenta de nuevo en un momento." : "Sin precios encontrados para este producto.")}
+          {result?.error ??
+            (failed
+              ? "No pudimos consultar los precios ahora. Intenta de nuevo en un momento."
+              : "Sin precios encontrados para este producto.")}
         </div>
       )}
       {!loading && all.length > 0 && (
         <>
           <div style={{ fontSize: 12, color: C.text, marginTop: 10 }}>
-            <b>{all.length} opciones</b> de distintas marcas y tamaños, de la más conveniente a la menos
+            <b>{all.length} opciones</b> de distintas marcas y tamaños, de la
+            más conveniente a la menos
             {offers > 0 ? ` · ${offers} en oferta` : ""}.
           </div>
           {stores.length > 1 && (
-            <div className="ala-scroll-x" style={{ display: "flex", gap: 6, overflowX: "auto", margin: "8px 0 2px", paddingBottom: 2 }}>
+            <div
+              className="ala-scroll-x"
+              style={{
+                display: "flex",
+                gap: 6,
+                overflowX: "auto",
+                margin: "8px 0 2px",
+                paddingBottom: 2,
+              }}
+            >
               {["Todas", ...stores].map((st) => (
                 <button
                   key={st}
@@ -687,76 +1115,210 @@ function PriceResults({
           const key = `${qt.store}|${qt.productName}`;
           const ch = changed[key];
           const up = unitPrice(qt.price, qt.productName);
-          const pct = qt.listPrice ? Math.round((1 - qt.price / qt.listPrice) * 100) : 0;
+          const pct = qt.listPrice
+            ? Math.round((1 - qt.price / qt.listPrice) * 100)
+            : 0;
           const best = key === bestKey;
           return (
             <div
               className={ch ? "ala-pop" : undefined}
-              style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }}
+              style={{
+                marginTop: 10,
+                paddingTop: 10,
+                borderTop: i === 0 ? "none" : `1px solid ${C.border}`,
+              }}
               key={`${key}-${i}`}
             >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 14, fontWeight: 800 }}>{qt.store}</span>
-                  {best && <Chip color={C.green} bg={C.greenSoft}>🏆 MÁS CONVENIENTE</Chip>}
-                  {pct >= 1 && <Chip color={C.red} bg={C.redSoft}>OFERTA -{pct}%</Chip>}
-                  {qt.promo && <Chip color={C.clay} bg={C.claySoft}>{qt.promo}</Chip>}
-                  {goodPack(qt) && <Chip color={C.gold} bg={C.goldSoft}>📦 PACK CONVENIENTE</Chip>}
+              <div
+                style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 5,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ fontSize: 14, fontWeight: 800 }}>
+                      {qt.store}
+                    </span>
+                    {best && (
+                      <Chip color={C.green} bg={C.greenSoft}>
+                        🏆 MÁS CONVENIENTE
+                      </Chip>
+                    )}
+                    {pct >= 1 && (
+                      <Chip color={C.red} bg={C.redSoft}>
+                        OFERTA -{pct}%
+                      </Chip>
+                    )}
+                    {qt.promo && (
+                      <Chip color={C.clay} bg={C.claySoft}>
+                        {qt.promo}
+                      </Chip>
+                    )}
+                    {goodPack(qt) && (
+                      <Chip color={C.gold} bg={C.goldSoft}>
+                        📦 PACK CONVENIENTE
+                      </Chip>
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: C.textMuted,
+                      display: "-webkit-box",
+                      WebkitLineClamp: 3,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                      lineHeight: 1.35,
+                      marginTop: 1,
+                    }}
+                  >
+                    {qt.productName}
+                  </div>
+                  {qt.noteId && (
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: C.textMuted,
+                        marginTop: 2,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      ✍️ Anotado{qt.notedBy ? ` por ${qt.notedBy}` : ""} ·{" "}
+                      {daysAgo(qt.notedAt ?? Date.now())}
+                      <button
+                        onClick={() => {
+                          play("tap");
+                          void actions.removeStorePrice(qt.noteId!);
+                        }}
+                        aria-label={`Borrar precio anotado de ${qt.store}`}
+                        style={{
+                          border: "none",
+                          background: "none",
+                          color: C.textMuted,
+                          cursor: "pointer",
+                          fontSize: 11,
+                          padding: 0,
+                          textDecoration: "underline",
+                        }}
+                      >
+                        borrar
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div
+                <div style={{ textAlign: "right", flexShrink: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 800,
+                      color: best ? C.green : C.text,
+                    }}
+                  >
+                    {money(qt.price)}
+                  </div>
+                  {qt.listPrice && (
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: C.textMuted,
+                        textDecoration: "line-through",
+                      }}
+                    >
+                      {money(qt.listPrice)}
+                    </div>
+                  )}
+                  {up && (
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        color: C.textMuted,
+                      }}
+                    >
+                      {up.label}
+                    </div>
+                  )}
+                  {ch && (
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        color: ch === "down" ? C.green : C.red,
+                      }}
+                    >
+                      {ch === "down" ? "▼ bajó" : "▲ subió"}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  alignItems: "center",
+                  gap: 8,
+                  marginTop: 6,
+                }}
+              >
+                <button
+                  className="ala-press"
+                  onClick={() => {
+                    play("pop");
+                    onUsePrice(q, qt.price);
+                  }}
+                  title={
+                    inList
+                      ? "Usar este precio en tu lista"
+                      : "Agregar a la lista de compras"
+                  }
                   style={{
-                    fontSize: 12,
-                    color: C.textMuted,
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                    lineHeight: 1.35,
-                    marginTop: 1,
+                    border: "none",
+                    background: C.blueSoft,
+                    color: C.blue,
+                    borderRadius: 10,
+                    padding: "6px 8px",
+                    fontSize: 11,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    flexShrink: 0,
                   }}
                 >
-                  {qt.productName}
-                </div>
-                {qt.noteId && (
-                  <div style={{ fontSize: 10.5, color: C.textMuted, marginTop: 2, display: "flex", alignItems: "center", gap: 6 }}>
-                    ✍️ Anotado{qt.notedBy ? ` por ${qt.notedBy}` : ""} · {daysAgo(qt.notedAt ?? Date.now())}
-                    <button
-                      onClick={() => {
-                        play("tap");
-                        void actions.removeStorePrice(qt.noteId!);
-                      }}
-                      aria-label={`Borrar precio anotado de ${qt.store}`}
-                      style={{ border: "none", background: "none", color: C.textMuted, cursor: "pointer", fontSize: 11, padding: 0, textDecoration: "underline" }}
-                    >
-                      borrar
-                    </button>
-                  </div>
+                  {inList ? "Usar $" : "+ Lista"}
+                </button>
+                {!qt.noteId && (
+                  <FollowButton
+                    data={data}
+                    actions={actions}
+                    input={trackFromQuote(qt, q)}
+                    compact
+                  />
+                )}
+                {qt.url && (
+                  <a
+                    href={qt.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      textDecoration: "none",
+                      color: C.textMuted,
+                      padding: "6px 4px",
+                    }}
+                    title="Ver producto"
+                    aria-label={`Ver ${qt.productName} en ${qt.store}`}
+                  >
+                    Ver ↗
+                  </a>
                 )}
               </div>
-              <div style={{ textAlign: "right", flexShrink: 0 }}>
-                <div style={{ fontSize: 15, fontWeight: 800, color: best ? C.green : C.text }}>{money(qt.price)}</div>
-                {qt.listPrice && <div style={{ fontSize: 10.5, color: C.textMuted, textDecoration: "line-through" }}>{money(qt.listPrice)}</div>}
-                {up && <div style={{ fontSize: 10.5, fontWeight: 700, color: C.textMuted }}>{up.label}</div>}
-                {ch && (
-                  <div style={{ fontSize: 10.5, fontWeight: 800, color: ch === "down" ? C.green : C.red }}>{ch === "down" ? "▼ bajó" : "▲ subió"}</div>
-                )}
-              </div>
-              <button
-                className="ala-press"
-                onClick={() => {
-                  play("pop");
-                  onUsePrice(q, qt.price);
-                }}
-                title={inList ? "Usar este precio en tu lista" : "Agregar a la lista de compras"}
-                style={{ border: "none", background: C.blueSoft, color: C.blue, borderRadius: 10, padding: "6px 8px", fontSize: 11, fontWeight: 800, cursor: "pointer", flexShrink: 0 }}
-              >
-                {inList ? "Usar $" : "+ Lista"}
-              </button>
-              {qt.url && (
-                <a href={qt.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, textDecoration: "none", color: C.textMuted }} title="Ver producto" aria-label={`Ver ${qt.productName} en ${qt.store}`}>
-                  ↗
-                </a>
-              )}
             </div>
           );
         })}
@@ -767,13 +1329,32 @@ function PriceResults({
             play("tap");
             setShowAll((v) => !v);
           }}
-          style={{ width: "100%", marginTop: 10, border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 10, padding: "8px 0", fontSize: 12.5, fontWeight: 700, color: C.text, cursor: "pointer" }}
+          style={{
+            width: "100%",
+            marginTop: 10,
+            border: `1px solid ${C.border}`,
+            background: C.inputBg,
+            borderRadius: 10,
+            padding: "8px 0",
+            fontSize: 12.5,
+            fontWeight: 700,
+            color: C.text,
+            cursor: "pointer",
+          }}
         >
-          {showAll ? "Ver menos" : `Ver ${filtered.length - SHOW_FIRST} opciones más`}
+          {showAll
+            ? "Ver menos"
+            : `Ver ${filtered.length - SHOW_FIRST} opciones más`}
         </button>
       )}
       {!loading && (
-        <div style={{ marginTop: 12, borderTop: `1px dashed ${C.border}`, paddingTop: 10 }}>
+        <div
+          style={{
+            marginTop: 12,
+            borderTop: `1px dashed ${C.border}`,
+            paddingTop: 10,
+          }}
+        >
           {!noting ? (
             <button
               className="ala-press"
@@ -782,14 +1363,25 @@ function PriceResults({
                 setNoteName(q);
                 setNoting(true);
               }}
-              style={{ border: "none", background: "none", color: C.blue, fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
+              style={{
+                border: "none",
+                background: "none",
+                color: C.blue,
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                padding: 0,
+              }}
             >
               ✍️ ¿Lo viste más barato en otra tienda? Anota el precio
             </button>
           ) : (
             <div>
-              <div style={{ fontSize: 12, color: C.textMuted, marginBottom: 6 }}>
-                Para tiendas sin precios en internet (58 Market, Mass, feria). Lo verá todo tu hogar.
+              <div
+                style={{ fontSize: 12, color: C.textMuted, marginBottom: 6 }}
+              >
+                Para tiendas sin precios en internet (58 Market, Mass, feria).
+                Lo verá todo tu hogar.
               </div>
               <input
                 className="ala-input"
@@ -801,19 +1393,45 @@ function PriceResults({
                 style={{ width: "100%", marginBottom: 6 }}
               />
               <datalist id="ala-note-stores">
-                {[...new Set([...data.storePrices.map((x) => x.store), ...NOTE_STORES])].map((st) => (
+                {[
+                  ...new Set([
+                    ...data.storePrices.map((x) => x.store),
+                    ...NOTE_STORES,
+                  ]),
+                ].map((st) => (
                   <option value={st} key={st} />
                 ))}
               </datalist>
               <Row>
-                <Field placeholder="Producto" value={noteName} onChange={setNoteName} flex={2} />
-                <Field placeholder="Precio $" type="number" value={notePrice} onChange={setNotePrice} flex={1} />
+                <Field
+                  placeholder="Producto"
+                  value={noteName}
+                  onChange={setNoteName}
+                  flex={2}
+                />
+                <Field
+                  placeholder="Precio $"
+                  type="number"
+                  value={notePrice}
+                  onChange={setNotePrice}
+                  flex={1}
+                />
               </Row>
               <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                 <button
                   className="ala-press"
                   onClick={() => setNoting(false)}
-                  style={{ flex: 1, border: `1px solid ${C.border}`, background: C.inputBg, borderRadius: 10, padding: "9px 0", fontSize: 13, fontWeight: 700, color: C.text, cursor: "pointer" }}
+                  style={{
+                    flex: 1,
+                    border: `1px solid ${C.border}`,
+                    background: C.inputBg,
+                    borderRadius: 10,
+                    padding: "9px 0",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: C.text,
+                    cursor: "pointer",
+                  }}
                 >
                   Cancelar
                 </button>
@@ -824,7 +1442,19 @@ function PriceResults({
                     play("add");
                     saveNote();
                   }}
-                  style={{ flex: 2, border: "none", background: C.green, borderRadius: 10, padding: "9px 0", fontSize: 13, fontWeight: 800, color: "#fff", cursor: "pointer", opacity: !noteStore.trim() || !(Number(notePrice) > 0) ? 0.5 : 1 }}
+                  style={{
+                    flex: 2,
+                    border: "none",
+                    background: C.green,
+                    borderRadius: 10,
+                    padding: "9px 0",
+                    fontSize: 13,
+                    fontWeight: 800,
+                    color: "#fff",
+                    cursor: "pointer",
+                    opacity:
+                      !noteStore.trim() || !(Number(notePrice) > 0) ? 0.5 : 1,
+                  }}
                 >
                   Guardar precio
                 </button>
@@ -835,7 +1465,8 @@ function PriceResults({
       )}
       {!loading && failedStores.length > 0 && (
         <div style={{ fontSize: 12, color: C.textMuted, marginTop: 12 }}>
-          Sin respuesta de {failedStores.map((f, i) => (
+          Sin respuesta de{" "}
+          {failedStores.map((f, i) => (
             <span key={f.store}>
               {i > 0 ? ", " : ""}
               <a href={f.url} target="_blank" rel="noreferrer">
@@ -847,7 +1478,8 @@ function PriceResults({
         </div>
       )}
       <div style={{ fontSize: 11, color: C.textMuted, marginTop: 10 }}>
-        Precios de las tiendas en línea, no de una sucursal. Los productos de tu lista se revisan automáticamente cada 10 minutos.
+        Precios de las tiendas en línea, no de una sucursal. Los productos de tu
+        lista se revisan automáticamente cada 10 minutos.
       </div>
     </div>
   );
@@ -873,11 +1505,18 @@ export function Donde({ data }: { data: AlacenaData }) {
 
   const sucursal = sucursalPorId(sucursalId);
   useEffect(() => {
-    if (ready) guardarSucursal({ cadena: sucursal?.cadena ?? null, comuna, sucursalId }, householdId);
+    if (ready)
+      guardarSucursal(
+        { cadena: sucursal?.cadena ?? null, comuna, sucursalId },
+        householdId,
+      );
   }, [ready, comuna, sucursalId, sucursal, householdId]);
 
   const shopping = data.shopping;
-  const selected = useMemo(() => shopping.filter((i) => !excluded[i.id] && i.name.trim().length >= 3), [shopping, excluded]);
+  const selected = useMemo(
+    () => shopping.filter((i) => !excluded[i.id] && i.name.trim().length >= 3),
+    [shopping, excluded],
+  );
   const options = useMemo(() => sucursalesDe(comuna), [comuna]);
 
   function compare(force: boolean, id: string | null) {
@@ -894,7 +1533,15 @@ export function Donde({ data }: { data: AlacenaData }) {
       force,
     })
       .then(setResult)
-      .catch(() => setResult({ stores: [], items: [], recommended: null, savings: 0, error: "No pudimos comparar ahora. Intenta de nuevo en un momento." }))
+      .catch(() =>
+        setResult({
+          stores: [],
+          items: [],
+          recommended: null,
+          savings: 0,
+          error: "No pudimos comparar ahora. Intenta de nuevo en un momento.",
+        }),
+      )
       .finally(() => setLoading(false));
   }
 
@@ -908,7 +1555,9 @@ export function Donde({ data }: { data: AlacenaData }) {
   }, [ready, sucursalId, selected.length]);
 
   const stores = result?.stores ?? [];
-  const best = result?.recommended ? stores.find((s) => s.store === result.recommended) : undefined;
+  const best = result?.recommended
+    ? stores.find((s) => s.store === result.recommended)
+    : undefined;
   const select = { width: "100%", marginTop: 6 } as const;
 
   return (
@@ -946,7 +1595,11 @@ export function Donde({ data }: { data: AlacenaData }) {
           disabled={!comuna}
           aria-label="Sucursal"
         >
-          <option value="">{comuna ? "Todas las sucursales de la comuna" : "Elige primero la comuna"}</option>
+          <option value="">
+            {comuna
+              ? "Todas las sucursales de la comuna"
+              : "Elige primero la comuna"}
+          </option>
           {options.map((s) => (
             <option value={s.id} key={s.id}>
               {s.nombre} — {s.direccion}
@@ -954,13 +1607,25 @@ export function Donde({ data }: { data: AlacenaData }) {
           ))}
         </select>
         {sucursal && (
-          <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 12, background: C.greenSoft, border: `1px solid ${C.green}` }}>
-            <div style={{ fontSize: 14, fontWeight: 800 }}>{sucursal.nombre}</div>
+          <div
+            style={{
+              marginTop: 10,
+              padding: "10px 12px",
+              borderRadius: 12,
+              background: C.greenSoft,
+              border: `1px solid ${C.green}`,
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 800 }}>
+              {sucursal.nombre}
+            </div>
             <div style={{ fontSize: 12.5, color: C.text, marginTop: 2 }}>
               {sucursal.direccion} · {sucursal.comuna}
             </div>
             <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 4 }}>
-              {loading ? "Cargando precios de esta cadena…" : `Precios de ${sucursal.cadena} en línea`}
+              {loading
+                ? "Cargando precios de esta cadena…"
+                : `Precios de ${sucursal.cadena} en línea`}
             </div>
           </div>
         )}
@@ -982,10 +1647,15 @@ export function Donde({ data }: { data: AlacenaData }) {
             opacity: loading || selected.length === 0 ? 0.6 : 1,
           }}
         >
-          {loading ? "Cargando…" : sucursal ? "↻ Actualizar esta sucursal" : "↻ Comparar supermercados"}
+          {loading
+            ? "Cargando…"
+            : sucursal
+              ? "↻ Actualizar esta sucursal"
+              : "↻ Comparar supermercados"}
         </button>
         <div style={{ fontSize: 11, color: C.textMuted, marginTop: 8 }}>
-          Las direcciones son de referencia y los precios se consultan en las tiendas online de cada cadena.
+          Las direcciones son de referencia y los precios se consultan en las
+          tiendas online de cada cadena.
         </div>
       </div>
 
@@ -993,14 +1663,29 @@ export function Donde({ data }: { data: AlacenaData }) {
         <div style={sectionLabel}>Lista a comparar ({selected.length})</div>
         {shopping.length === 0 && (
           <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
-            Agrega productos en la pestaña Mi lista y vuelve aquí para saber dónde te conviene comprar.
+            Agrega productos en la pestaña Mi lista y vuelve aquí para saber
+            dónde te conviene comprar.
           </div>
         )}
         {shopping.map((i) => {
           const on = !excluded[i.id];
           return (
-            <label style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, fontSize: 13.5, cursor: "pointer" }} key={i.id}>
-              <input type="checkbox" checked={on} onChange={() => setExcluded((x) => ({ ...x, [i.id]: on }))} />
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                marginTop: 10,
+                fontSize: 13.5,
+                cursor: "pointer",
+              }}
+              key={i.id}
+            >
+              <input
+                type="checkbox"
+                checked={on}
+                onChange={() => setExcluded((x) => ({ ...x, [i.id]: on }))}
+              />
               <span style={{ flex: 1, opacity: on ? 1 : 0.45 }}>
                 {i.name}
                 <span style={{ color: C.textMuted }}>
@@ -1016,40 +1701,89 @@ export function Donde({ data }: { data: AlacenaData }) {
       {result && (
         <>
           {best && (
-            <div className="ala-card" style={{ ...panel, border: `1px solid ${C.green}`, background: C.greenSoft }}>
-              <div style={{ ...sectionLabel, color: C.green }}>{sucursal ? "Tu sucursal" : "Te conviene ir a"}</div>
-              <div style={{ fontSize: 23, fontWeight: 900, marginTop: 4 }}>{sucursal ? sucursal.nombre : best.store}</div>
-              <div style={{ fontSize: 12.5, color: C.text }}>{sucursal ? sucursal.direccion : (comuna ?? "")}</div>
+            <div
+              className="ala-card"
+              style={{
+                ...panel,
+                border: `1px solid ${C.green}`,
+                background: C.greenSoft,
+              }}
+            >
+              <div style={{ ...sectionLabel, color: C.green }}>
+                {sucursal ? "Tu sucursal" : "Te conviene ir a"}
+              </div>
+              <div style={{ fontSize: 23, fontWeight: 900, marginTop: 4 }}>
+                {sucursal ? sucursal.nombre : best.store}
+              </div>
+              <div style={{ fontSize: 12.5, color: C.text }}>
+                {sucursal ? sucursal.direccion : (comuna ?? "")}
+              </div>
               <div style={{ fontSize: 13.5, marginTop: 6, color: C.text }}>
-                Tiene el mejor precio en <b>{best.cheapestCount}</b> de <b>{result.items.filter((i) => i.bestPrice != null).length}</b> productos con
-                precio.
+                Tiene el mejor precio en <b>{best.cheapestCount}</b> de{" "}
+                <b>{result.items.filter((i) => i.bestPrice != null).length}</b>{" "}
+                productos con precio.
               </div>
               <div style={{ fontSize: 13.5, marginTop: 4 }}>
-                Total estimado de la lista: <b>{money(best.totalWithFallback)}</b>
-                {best.found < result.items.length ? " (incluye faltantes al mejor precio)" : ""}
+                Total estimado de la lista:{" "}
+                <b>{money(best.totalWithFallback)}</b>
+                {best.found < result.items.length
+                  ? " (incluye faltantes al mejor precio)"
+                  : ""}
               </div>
               {result.savings > 0 && (
-                <div style={{ fontSize: 13.5, marginTop: 4, color: C.green, fontWeight: 800 }}>Ahorras hasta {money(result.savings)} vs la opción más cara.</div>
+                <div
+                  style={{
+                    fontSize: 13.5,
+                    marginTop: 4,
+                    color: C.green,
+                    fontWeight: 800,
+                  }}
+                >
+                  Ahorras hasta {money(result.savings)} vs la opción más cara.
+                </div>
               )}
             </div>
           )}
           <div style={panel}>
-            <div style={sectionLabel}>{sucursal ? "Resumen de la cadena" : "Comparación por supermercado"}</div>
+            <div style={sectionLabel}>
+              {sucursal
+                ? "Resumen de la cadena"
+                : "Comparación por supermercado"}
+            </div>
             {stores.length === 0 && (
-              <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>{result.error ?? "No encontramos precios para esta lista."}</div>
+              <div style={{ fontSize: 13, color: C.textMuted, marginTop: 10 }}>
+                {result.error ?? "No encontramos precios para esta lista."}
+              </div>
             )}
             {stores.map((s, i) => (
               <div
-                style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  marginTop: 10,
+                  paddingTop: 10,
+                  borderTop: i === 0 ? "none" : `1px solid ${C.border}`,
+                }}
                 key={s.store}
               >
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 14.5, fontWeight: 800 }}>{s.store}</div>
+                  <div style={{ fontSize: 14.5, fontWeight: 800 }}>
+                    {s.store}
+                  </div>
                   <div style={{ fontSize: 12, color: C.textMuted }}>
                     {s.found} productos · más barato en {s.cheapestCount}
                   </div>
                 </div>
-                <div style={{ fontSize: 15, fontWeight: 800, color: s.store === result.recommended ? C.green : C.text }}>{money(s.totalWithFallback)}</div>
+                <div
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 800,
+                    color: s.store === result.recommended ? C.green : C.text,
+                  }}
+                >
+                  {money(s.totalWithFallback)}
+                </div>
               </div>
             ))}
           </div>
@@ -1057,23 +1791,59 @@ export function Donde({ data }: { data: AlacenaData }) {
             <div style={panel}>
               <div style={sectionLabel}>Detalle por producto</div>
               {result.items.map((it, i) => (
-                <div style={{ marginTop: 10, paddingTop: 10, borderTop: i === 0 ? "none" : `1px solid ${C.border}` }} key={`${it.name}-${i}`}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <div
+                  style={{
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTop: i === 0 ? "none" : `1px solid ${C.border}`,
+                  }}
+                  key={`${it.name}-${i}`}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
                     <div style={{ fontSize: 13.5, fontWeight: 700 }}>
                       {it.name}
-                      <span style={{ color: C.textMuted, fontWeight: 500 }}> × {it.qty}</span>
+                      <span style={{ color: C.textMuted, fontWeight: 500 }}>
+                        {" "}
+                        × {it.qty}
+                      </span>
                     </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 800, color: C.green, whiteSpace: "nowrap" }}>
-                      {it.bestPrice == null ? "sin precio" : `${money(it.bestPrice)} · ${it.bestStore}`}
+                    <div
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: C.green,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {it.bestPrice == null
+                        ? "sin precio"
+                        : `${money(it.bestPrice)} · ${it.bestStore}`}
                     </div>
                   </div>
                   {it.quotes.length > 1 && (
-                    <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 3 }}>{it.quotes.map((q) => `${q.store} ${money(q.price)}`).join(" · ")}</div>
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: C.textMuted,
+                        marginTop: 3,
+                      }}
+                    >
+                      {it.quotes
+                        .map((q) => `${q.store} ${money(q.price)}`)
+                        .join(" · ")}
+                    </div>
                   )}
                 </div>
               ))}
               <div style={{ fontSize: 11, color: C.textMuted, marginTop: 12 }}>
-                Precios de las tiendas en línea de cada cadena. Pueden no coincidir con los de tu sucursal.
+                Precios de las tiendas en línea de cada cadena. Pueden no
+                coincidir con los de tu sucursal.
               </div>
             </div>
           )}

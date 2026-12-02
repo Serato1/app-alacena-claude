@@ -2,6 +2,9 @@
 // con el estilo de un canal de mensajes (foto, texto, link directo y hora).
 import { useEffect, useMemo, useState } from "react";
 import { C, type AlacenaData } from "../lib/alacena";
+import type { Actions } from "../lib/useAlacena";
+import type { StoreProduct } from "../lib/api";
+import { FollowButton, trackFromStoreProduct } from "./Seguimiento";
 import { authHeaders } from "../lib/api";
 import { relevance } from "../../shared/text";
 import { play } from "../lib/sound";
@@ -19,6 +22,7 @@ export type Offer = {
   url: string;
   sourceUrl?: string;
   postedAt: number;
+  knasta?: StoreProduct;
 };
 type OffersResponse = { offers: Offer[]; updatedAt?: number; failed?: string[]; error?: string };
 
@@ -102,7 +106,7 @@ function Linkified({ text }: { text: string }) {
   );
 }
 
-function OfferCard({ o, isNew, wished }: { o: Offer; isNew: boolean; wished: string | null }) {
+function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boolean; wished: string | null; data: AlacenaData; actions: Actions }) {
   const [imgOk, setImgOk] = useState(true);
   return (
     <article className="ala-offer">
@@ -131,14 +135,12 @@ function OfferCard({ o, isNew, wished }: { o: Offer; isNew: boolean; wished: str
               {o.oldPrice != null && <span style={{ fontSize: 13, color: C.textMuted, textDecoration: "line-through" }}>{money(o.oldPrice)}</span>}
               {o.store && <span style={{ fontSize: 13, color: C.textMuted }}>en {o.store}</span>}
             </div>
-            <a
-              href={o.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: "inline-block", marginTop: 10, fontSize: 15, color: C.green, fontWeight: 700, textDecoration: "none" }}
-            >
-              Link directo 🔗
-            </a>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 10 }}>
+              <a href={o.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 15, color: C.green, fontWeight: 700, textDecoration: "none" }}>
+                Link directo 🔗
+              </a>
+              {o.knasta && <FollowButton data={data} actions={actions} input={trackFromStoreProduct(o.knasta, o.title)} />}
+            </div>
           </>
         )}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12, color: C.textMuted }}>
@@ -160,7 +162,7 @@ function OfferCard({ o, isNew, wished }: { o: Offer; isNew: boolean; wished: str
   );
 }
 
-export function Ofertas({ data }: { data: AlacenaData }) {
+export function Ofertas({ data, actions }: { data: AlacenaData; actions: Actions }) {
   const [res, setRes] = useState<OffersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -297,7 +299,7 @@ export function Ofertas({ data }: { data: AlacenaData }) {
 
       <div className="ala-offer-list">
         {filtered.slice(0, shown).map((o) => (
-          <OfferCard key={o.id} o={o} isNew={o.source === "Descuentos Rata" && seenBefore > 0 && o.postedAt > seenBefore} wished={wishedOf(o)} />
+          <OfferCard key={o.id} o={o} isNew={o.source === "Descuentos Rata" && seenBefore > 0 && o.postedAt > seenBefore} wished={wishedOf(o)} data={data} actions={actions} />
         ))}
       </div>
       {filtered.length > shown && (

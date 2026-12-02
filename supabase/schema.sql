@@ -372,3 +372,8 @@ create table if not exists public.store_prices (
 );
 alter table public.store_prices enable row level security;
 -- Política: solo integrantes del hogar (public.is_household_member(household_id)) leen y escriben.
+
+-- Seguimiento de precios (migraciones "price_tracking" y "price_tracking_money_format", ya aplicadas):
+-- tracked_products (producto seguido por el hogar, precio objetivo, pistas de Knasta) y price_points (historial).
+-- RLS household_access en ambas. Funciones get_tracked_for_sweep y save_tracked_price: solo el servidor (token),
+-- save_tracked_price devuelve los avisos push cuando el precio baja.
