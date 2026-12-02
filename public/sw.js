@@ -1,6 +1,6 @@
 // Service worker de Mi Alacena: deja la app instalable y abre sin conexión.
 // Nunca guarda en caché datos de Supabase ni de /api (siempre van a la red).
-const CACHE = "alacena-v1";
+const CACHE = "alacena-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/logo.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

@@ -237,3 +237,24 @@ export type AlacenaData = {
   activity: ActivityItem[];
 };
 export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [] };
+
+// ---------- Categoría automática según el nombre ----------
+const CATEGORY_WORDS: Array<[RegExp, string, string]> = [
+  // [patrón, categoría de compras, categoría de despensa]
+  [/\b(pollo|pechuga|trutro|alita)/, "Pollo", "Carnes"],
+  [/\b(pescado|salmon|merluza|reineta|atun fresco|camaron|marisco)/, "Pescado", "Carnes"],
+  [/\b(jamon|salame|vienesa|longaniza|chorizo|mortadela|embutido|salchicha)/, "Embutidos", "Carnes"],
+  [/\b(carne|posta|lomo|asado|filete|molida|cerdo|chuleta|costilla|vacuno|cordero|hamburguesa)/, "Carne", "Carnes"],
+  [/\b(arroz|fideo|pasta|spaghetti|tallarin|lenteja|poroto|garbanzo|quinoa|avena|harina|pan|cereal|tortilla|azucar)/, "Arroz y granos", "Granos y pastas"],
+  [/\b(leche|yogur|queso|mantequilla|crema|quesillo|manjar|huevo)/, "Lácteos", "Lácteos"],
+  [/\b(tomate|lechuga|palta|papa|cebolla|zanahoria|manzana|platano|naranja|limon|fruta|verdura|ajo|pimenton|zapallo|pepino|uva|frutilla|brocoli)/, "Frutas y verduras", "Frutas y verduras"],
+  [/\b(atun|lata|conserva|choclo en|arveja|durazno en|salsa de tomate|jurel)/, "Enlatados", "Enlatados"],
+  [/\b(galleta|papas fritas|snack|chocolate|dulce|mani|chips|cabritas)/, "Snacks", "Snacks"],
+  [/\b(bebida|jugo|agua|cafe|te\b|cerveza|vino|gaseosa|coca|nectar)/, "Bebidas", "Bebidas"],
+  [/\b(detergente|cloro|lavaloza|jabon|confort|papel higienico|toalla|limpia|esponja|suavizante|shampoo|pasta de dientes|desodorante)/, "Limpieza", "Limpieza"],
+];
+export function guessCategory(name: string): { shopping: string; pantry: string } {
+  const n = name.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  for (const [re, shopping, pantryCat] of CATEGORY_WORDS) if (re.test(n)) return { shopping, pantry: pantryCat };
+  return { shopping: "Otros", pantry: "Otros" };
+}

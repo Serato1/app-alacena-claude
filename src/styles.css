@@ -525,3 +525,372 @@ a {
     min-width: 0;
   }
 }
+
+/* ================= Rediseño: estructura clara ================= */
+.ala-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid #e4e8e6;
+  padding-top: env(safe-area-inset-top);
+}
+.ala-topbar-inner {
+  max-width: 600px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+}
+.ala-home-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.ala-home-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64706c;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+.ala-home-name {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0f1a17;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.ala-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f766e;
+  background: #e6f6f3;
+  border-radius: 999px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.ala-avatar-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid #e4e8e6;
+  background: #f8faf9;
+  font-size: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ala-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid #e4e8e6;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.ala-tabbar-inner {
+  max-width: 600px;
+  margin: 0 auto;
+  display: flex;
+}
+.ala-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 8px 0 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+.ala-tab-icon {
+  position: relative;
+  font-size: 21px;
+  line-height: 1.2;
+  opacity: 0.55;
+  filter: grayscale(0.4);
+}
+.ala-tab.is-active .ala-tab-icon {
+  opacity: 1;
+  filter: none;
+}
+.ala-tab-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64706c;
+}
+.ala-tab.is-active .ala-tab-label {
+  color: #0f766e;
+  font-weight: 800;
+}
+.ala-tab.is-active::after {
+  content: "";
+  width: 22px;
+  height: 3px;
+  border-radius: 3px;
+  background: #0f766e;
+  margin-top: 2px;
+}
+.ala-badge {
+  position: absolute;
+  top: -4px;
+  right: -12px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #be123c;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  opacity: 1;
+}
+
+.ala-fab {
+  position: fixed;
+  right: max(16px, calc(50% - 284px));
+  bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 18px 12px 14px;
+  background: linear-gradient(135deg, #14b8a6, #0f766e);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+  box-shadow: 0 10px 28px rgba(15, 118, 110, 0.35);
+  cursor: pointer;
+}
+
+/* Acciones de inicio */
+.ala-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.ala-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.04);
+  border-radius: 18px;
+  padding: 14px;
+  cursor: pointer;
+  text-align: left;
+  min-height: 104px;
+}
+
+/* Campo rápido */
+.ala-quick {
+  background: #fff;
+  border: 1px solid #e4e8e6;
+  border-top-width: 3px;
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05);
+}
+.ala-add-btn {
+  width: 50px;
+  border: none;
+  border-radius: 14px;
+  color: #fff;
+  font-size: 26px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ala-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Menú "Más" */
+.ala-menu-group {
+  background: #fff;
+  border: 1px solid #e4e8e6;
+  border-radius: 18px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.ala-menu-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: none;
+  background: transparent;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-size: 15px;
+  color: #0f1a17;
+  border-radius: 12px;
+}
+.ala-menu-group .ala-menu-row {
+  border-radius: 0;
+}
+.ala-menu-group .ala-menu-row + .ala-menu-row {
+  border-top: 1px solid #eef1f0;
+}
+.ala-menu-row:active {
+  background: #f4f6f5;
+}
+.ala-menu-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #f4f6f5;
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+/* Hojas (asistente, selector de hogar) */
+.ala-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 26, 23, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: 0.2s ease-out both ala-fade-in;
+}
+.ala-sheet {
+  width: 100%;
+  max-width: 600px;
+  height: min(88dvh, 760px);
+  background: #fff;
+  border-radius: 24px 24px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: 0.28s cubic-bezier(0.22, 1, 0.36, 1) both ala-slide-up;
+}
+.ala-sheet-small {
+  height: auto;
+  max-height: 80dvh;
+  overflow-y: auto;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@keyframes ala-slide-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes ala-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.ala-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: #f4f6f5;
+  font-size: 15px;
+  cursor: pointer;
+}
+.ala-chip {
+  border: 1px solid #b9e3db;
+  background: #e6f6f3;
+  color: #0f766e;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ala-mic,
+.ala-send {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ala-mic {
+  background: #f4f6f5;
+}
+.ala-mic.is-on {
+  background: #be123c;
+  color: #fff;
+  animation: 1.2s ease-in-out infinite ala-breathe;
+}
+.ala-send {
+  background: #0f766e;
+  color: #fff;
+}
+.ala-send:disabled {
+  opacity: 0.4;
+}
+.ala-btn-primary,
+.ala-btn-secondary {
+  padding: 13px 0;
+  border-radius: 14px;
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+}
+.ala-btn-primary {
+  border: none;
+  background: #0f766e;
+  color: #fff;
+}
+.ala-btn-secondary {
+  border: 1px solid #e4e8e6;
+  background: #f8faf9;
+  color: #0f1a17;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ala-sheet,
+  .ala-sheet-backdrop,
+  .ala-mic.is-on {
+    animation: none !important;
+  }
+}

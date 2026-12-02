@@ -1,22 +1,31 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { AVATARS, C, PROFILE_KEY, type Profile } from "../lib/alacena";
 import { loadSoundPref, play, setSoundPref, vibrate } from "../lib/sound";
 import { useAlacena } from "../lib/useAlacena";
+import { useSessionUI } from "../auth/session";
 import { Logo } from "../components/Logo";
+import { Segmented } from "../components/ui";
 import { Inicio } from "./tabs/Inicio";
 import { Despensa } from "./tabs/Despensa";
-import { Compras } from "./tabs/Compras";
-import { Hogar } from "./tabs/Hogar";
+import { Donde, Lista, Precios } from "./tabs/Compras";
+import { Actividad, Deseos, Mascotas } from "./tabs/Hogar";
+import { Assistant } from "./Assistant";
 
-export type Tab = "inicio" | "despensa" | "comprar" | "hogar";
+export type Tab = "inicio" | "lista" | "despensa" | "precios" | "mas";
+type MoreView = null | "mascotas" | "deseos" | "actividad";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
+  const ui = useSessionUI();
   const profileKey = `${PROFILE_KEY}:${session.user.id}`;
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [tab, setTab] = useState<Tab>("inicio");
+  const [more, setMore] = useState<MoreView>(null);
+  const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
+  const [assistant, setAssistant] = useState(false);
+  const [homeMenu, setHomeMenu] = useState(false);
   const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
   const [soundOn, setSoundOn] = useState(true);
 
@@ -42,6 +51,16 @@ export function MainApp({ householdId, session }: { householdId: string; session
     }
   }
 
+  function go(t: Tab, sub?: MoreView) {
+    if (t !== tab) {
+      play("tap");
+      vibrate(8);
+    }
+    setTab(t);
+    setMore(sub ?? null);
+    window.scrollTo({ top: 0 });
+  }
+
   if (error && !loaded) {
     return (
       <div className="ha-management">
@@ -55,12 +74,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
   }
   if (!profileLoaded || !loaded) {
     return (
-      <div style={{ minHeight: "70vh", display: "grid", placeItems: "center", color: C.textMuted }}>
+      <div style={{ minHeight: "80vh", display: "grid", placeItems: "center", color: C.textMuted }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
           <div className="ala-pulse">
             <Logo size={56} />
           </div>
-          Cargando alacena…
+          Cargando tu alacena…
         </div>
       </div>
     );
@@ -77,8 +96,104 @@ export function MainApp({ householdId, session }: { householdId: string; session
     );
   }
 
+  const active = ui.households.find((h) => h.id === ui.activeId);
+
+  let content: ReactNode;
+  if (tab === "inicio") content = <Inicio data={data} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} />;
+  else if (tab === "lista")
+    content = (
+      <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
+        <Lista data={data} actions={actions} />
+      </Page>
+    );
+  else if (tab === "despensa")
+    content = (
+      <Page title="Despensa" subtitle="Lo que tienes guardado en casa.">
+        <Despensa data={data} actions={actions} />
+      </Page>
+    );
+  else if (tab === "precios")
+    content = (
+      <Page title="Precios" subtitle="Compara supermercados. Se actualizan solos cada 10 minutos.">
+        <Segmented
+          value={preciosView}
+          onChange={setPreciosView}
+          options={[
+            { id: "buscar", label: "🔍 Buscar un producto" },
+            { id: "donde", label: "📍 ¿Dónde conviene?" },
+          ]}
+        />
+        <div className="ala-view" key={preciosView}>
+          {preciosView === "buscar" ? <Precios data={data} actions={actions} /> : <Donde data={data} />}
+        </div>
+      </Page>
+    );
+  else if (more === "mascotas")
+    content = (
+      <Page title="Mascotas" subtitle="Cuánta comida les queda y para cuántos días." onBack={() => setMore(null)}>
+        <Mascotas data={data} actions={actions} />
+      </Page>
+    );
+  else if (more === "deseos")
+    content = (
+      <Page title="Deseos" subtitle="Cosas que quieren comprar más adelante." onBack={() => setMore(null)}>
+        <Deseos data={data} actions={actions} />
+      </Page>
+    );
+  else if (more === "actividad")
+    content = (
+      <Page title="Actividad" subtitle="Quién agregó, compró o quitó cada cosa." onBack={() => setMore(null)}>
+        <Actividad data={data} />
+      </Page>
+    );
+  else
+    content = (
+      <Page title="Más" subtitle={active ? `Hogar: ${active.name}` : undefined}>
+        <MenuGroup>
+          <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
+          <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
+          <MenuItem icon="📋" title="Actividad del hogar" desc="Últimos movimientos" onClick={() => setMore("actividad")} />
+        </MenuGroup>
+        <MenuGroup>
+          <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
+          <MenuItem icon={profile?.avatar ?? "🙂"} title="Mi perfil" desc={`${profile?.name ?? ""} · ${ui.email}`} onClick={() => setEditingProfile(true)} />
+          <MenuItem
+            icon={soundOn ? "🔊" : "🔇"}
+            title={soundOn ? "Sonidos activados" : "Sonidos desactivados"}
+            desc="Toca para cambiar"
+            onClick={() => {
+              setSoundPref(!soundOn);
+              setSoundOn(!soundOn);
+            }}
+          />
+        </MenuGroup>
+        <MenuGroup>
+          <MenuItem icon="🔒" title="Privacidad y condiciones" desc="Cómo cuidamos tus datos" onClick={() => (window.location.href = "/privacidad")} />
+          <MenuItem icon="🚪" title="Cerrar sesión" desc="Salir de esta cuenta en este dispositivo" onClick={ui.signOut} danger />
+        </MenuGroup>
+      </Page>
+    );
+
   return (
-    <div style={{ background: C.bg, paddingBottom: "calc(84px + env(safe-area-inset-bottom))", color: C.text }}>
+    <div style={{ minHeight: "100dvh", background: C.bg, color: C.text, paddingBottom: "calc(96px + env(safe-area-inset-bottom))" }}>
+      <header className="ala-topbar">
+        <div className="ala-topbar-inner">
+          <Logo size={34} />
+          <button className="ala-home-btn" onClick={() => setHomeMenu(true)} aria-label="Cambiar de hogar">
+            <span className="ala-home-label">Hogar</span>
+            <span className="ala-home-name">
+              {active?.name ?? "Mi hogar"} <span aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <span className="ala-live-pill" title="Los cambios se ven al instante en todos los dispositivos del hogar">
+            <span className="ala-live" /> En vivo
+          </span>
+          <button className="ala-avatar-btn" onClick={() => go("mas")} aria-label="Mi perfil y opciones">
+            {profile?.avatar ?? "🙂"}
+          </button>
+        </div>
+      </header>
+
       {error && (
         <div className="ha-error ha-banner" role="alert">
           {error}
@@ -87,47 +202,98 @@ export function MainApp({ householdId, session }: { householdId: string; session
           </button>
         </div>
       )}
-      <Header
-        tab={tab}
-        profile={profile}
-        onEditProfile={() => setEditingProfile(true)}
-        soundOn={soundOn}
-        onToggleSound={() => {
-          setSoundPref(!soundOn);
-          setSoundOn(!soundOn);
-        }}
-      />
-      <div className="ala-view" style={{ padding: "16px 14px", maxWidth: 560, margin: "0 auto" }} key={tab}>
-        {tab === "inicio" && <Inicio data={data} profileName={profile?.name ?? null} onGo={setTab} />}
-        {tab === "despensa" && <Despensa data={data} actions={actions} />}
-        {tab === "comprar" && <Compras data={data} actions={actions} />}
-        {tab === "hogar" && <Hogar data={data} actions={actions} />}
-      </div>
-      <TabBar tab={tab} setTab={setTab} />
+
+      <main className="ala-view" style={{ padding: "16px 16px 0", maxWidth: 600, margin: "0 auto" }} key={`${tab}:${more ?? ""}`}>
+        {content}
+      </main>
+
+      <button className="ala-fab ala-press" onClick={() => setAssistant(true)} aria-label="Abrir asistente">
+        <span style={{ fontSize: 20 }}>✨</span>
+        <span>Asistente</span>
+      </button>
+
+      <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length }} />
+
+      {assistant && <Assistant data={data} actions={actions} onClose={() => setAssistant(false)} />}
+      {homeMenu && (
+        <div className="ala-sheet-backdrop" onClick={() => setHomeMenu(false)}>
+          <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Elegir hogar">
+            <div style={{ padding: "16px 16px 6px", fontWeight: 800, fontSize: 17 }}>Tus hogares</div>
+            <div style={{ padding: "0 8px 8px" }}>
+              {ui.households.map((h) => (
+                <button
+                  key={h.id}
+                  className="ala-menu-row"
+                  onClick={() => {
+                    ui.switchTo(h.id);
+                    setHomeMenu(false);
+                  }}
+                >
+                  <span style={{ fontSize: 20 }}>🏠</span>
+                  <span style={{ flex: 1, textAlign: "left", fontWeight: h.id === ui.activeId ? 800 : 600 }}>{h.name}</span>
+                  {h.id === ui.activeId && <span style={{ color: C.green, fontWeight: 800 }}>✓</span>}
+                </button>
+              ))}
+              <button
+                className="ala-menu-row"
+                onClick={() => {
+                  setHomeMenu(false);
+                  ui.openManage();
+                }}
+              >
+                <span style={{ fontSize: 20 }}>＋</span>
+                <span style={{ flex: 1, textAlign: "left", color: C.green, fontWeight: 700 }}>Crear hogar, invitar o unirme</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function ProfileSetup({
-  initial,
-  onSave,
-  onCancel,
-}: {
-  initial: Profile;
-  onSave: (p: Profile) => void;
-  onCancel: (() => void) | null;
-}) {
+function Page({ title, subtitle, onBack, children }: { title: string; subtitle?: string; onBack?: () => void; children: ReactNode }) {
+  return (
+    <div>
+      {onBack && (
+        <button className="ala-link" onClick={onBack} style={{ color: C.green, marginBottom: 8 }}>
+          ← Volver
+        </button>
+      )}
+      <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: -0.6, margin: "0 0 2px" }}>{title}</h1>
+      {subtitle && <p style={{ fontSize: 14, color: C.textMuted, margin: "0 0 16px" }}>{subtitle}</p>}
+      {children}
+    </div>
+  );
+}
+
+function MenuGroup({ children }: { children: ReactNode }) {
+  return <div className="ala-menu-group">{children}</div>;
+}
+
+function MenuItem({ icon, title, desc, onClick, danger }: { icon: string; title: string; desc?: string; onClick: () => void; danger?: boolean }) {
+  return (
+    <button className="ala-menu-row" onClick={onClick}>
+      <span className="ala-menu-icon">{icon}</span>
+      <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+        <span style={{ display: "block", fontWeight: 700, fontSize: 15, color: danger ? C.red : C.text }}>{title}</span>
+        {desc && <span style={{ display: "block", fontSize: 12.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{desc}</span>}
+      </span>
+      <span style={{ color: C.textMuted, fontSize: 18 }}>›</span>
+    </button>
+  );
+}
+
+function ProfileSetup({ initial, onSave, onCancel }: { initial: Profile; onSave: (p: Profile) => void; onCancel: (() => void) | null }) {
   const [name, setName] = useState(initial.name);
   const [avatar, setAvatar] = useState(initial.avatar);
   const [shake, setShake] = useState(false);
   return (
-    <div className="ala-hero" style={{ minHeight: "calc(100dvh - 70px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div className={`ala-pop${shake ? " ala-shake" : ""}`} style={{ background: C.card, borderRadius: 24, padding: 26, width: "100%", maxWidth: 400, boxShadow: "0 24px 80px rgba(0,0,0,0.25)" }}>
+    <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: C.bg }}>
+      <div className={`ala-pop${shake ? " ala-shake" : ""}`} style={{ background: C.card, borderRadius: 24, padding: 26, width: "100%", maxWidth: 400, boxShadow: "0 24px 80px rgba(16,24,40,0.12)", border: `1px solid ${C.border}` }}>
         <Logo size={48} />
-        <h1 style={{ fontSize: 24, fontWeight: 800, color: C.text, margin: "16px 0 4px", letterSpacing: -0.5 }}>¿Quién eres?</h1>
-        <div style={{ fontSize: 13.5, color: C.textMuted, marginBottom: 18 }}>
-          Así sabremos quién agrega o quita cosas de la casa.
-        </div>
+        <h1 style={{ fontSize: 24, fontWeight: 800, color: C.text, margin: "16px 0 4px", letterSpacing: -0.5 }}>¿Cómo te llamas?</h1>
+        <div style={{ fontSize: 14, color: C.textMuted, marginBottom: 18 }}>Así tu familia sabrá quién agregó o compró cada cosa.</div>
         <input
           className="ala-input"
           placeholder="Tu nombre"
@@ -135,23 +301,24 @@ function ProfileSetup({
           value={name}
           maxLength={40}
           onChange={(e) => setName(e.target.value)}
-          style={{ width: "100%", fontSize: 15, marginBottom: 14 }}
+          style={{ width: "100%", fontSize: 16, marginBottom: 14 }}
         />
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Elige un ícono</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 22 }}>
           {AVATARS.map((a) => (
             <button
               className="ala-press"
-              aria-label={`Avatar ${a}`}
+              aria-label={`Ícono ${a}`}
               aria-pressed={a === avatar}
               onClick={() => {
                 play("tap");
                 setAvatar(a);
               }}
               style={{
-                width: 44,
-                height: 44,
-                borderRadius: 12,
-                fontSize: 21,
+                width: 46,
+                height: 46,
+                borderRadius: 14,
+                fontSize: 22,
                 border: a === avatar ? `2px solid ${C.green}` : `1px solid ${C.border}`,
                 background: a === avatar ? C.greenSoft : C.inputBg,
                 cursor: "pointer",
@@ -164,15 +331,13 @@ function ProfileSetup({
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           {onCancel && (
-            <button
-              onClick={onCancel}
-              style={{ flex: 1, padding: "12px 0", borderRadius: 12, border: `1px solid ${C.border}`, background: C.inputBg, fontWeight: 700, cursor: "pointer", color: C.text }}
-            >
+            <button onClick={onCancel} className="ala-btn-secondary" style={{ flex: 1 }}>
               Cancelar
             </button>
           )}
           <button
-            className="ala-press"
+            className="ala-press ala-btn-primary"
+            style={{ flex: 2 }}
             onClick={() => {
               if (!name.trim()) {
                 play("error");
@@ -183,7 +348,6 @@ function ProfileSetup({
               play("add");
               onSave({ name: name.trim(), avatar });
             }}
-            style={{ flex: 2, padding: "12px 0", borderRadius: 12, border: "none", background: C.green, color: "#fff", fontWeight: 700, cursor: "pointer" }}
           >
             Guardar
           </button>
@@ -193,139 +357,33 @@ function ProfileSetup({
   );
 }
 
-const TITLES: Record<Tab, [string, string]> = {
-  inicio: ["Mi Alacena", "Un vistazo a cómo está tu casa"],
-  despensa: ["Mi despensa", "Lo que tienes guardado en casa"],
-  comprar: ["Compras", "Tu lista, precios y dónde comprar"],
-  hogar: ["Hogar", "Mascotas, deseos y actividad de la casa"],
-};
-
-function Header({
-  tab,
-  profile,
-  onEditProfile,
-  soundOn,
-  onToggleSound,
-}: {
-  tab: Tab;
-  profile: Profile | null;
-  onEditProfile: () => void;
-  soundOn: boolean;
-  onToggleSound: () => void;
-}) {
-  const [title, subtitle] = TITLES[tab];
-  const glass = { background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.18)" };
-  return (
-    <div className="ala-hero" style={{ color: C.headerText, padding: "22px 18px 20px", borderRadius: "0 0 26px 26px" }}>
-      <div style={{ maxWidth: 560, margin: "0 auto" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-          <div style={{ minWidth: 0 }}>
-            <h1 style={{ fontSize: 26, fontWeight: 800, margin: 0, letterSpacing: -0.6 }}>{title}</h1>
-            <div style={{ fontSize: 13, color: C.headerSub, marginTop: 3 }}>{subtitle}</div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <button
-              className="ala-press"
-              onClick={onToggleSound}
-              aria-label={soundOn ? "Silenciar sonidos" : "Activar sonidos"}
-              title={soundOn ? "Silenciar sonidos" : "Activar sonidos"}
-              style={{ ...glass, width: 36, height: 36, borderRadius: "50%", color: "#fff", fontSize: 15, cursor: "pointer" }}
-            >
-              {soundOn ? "🔊" : "🔇"}
-            </button>
-            {profile && (
-              <button
-                className="ala-press"
-                onClick={onEditProfile}
-                aria-label="Editar mi perfil"
-                style={{ ...glass, display: "flex", alignItems: "center", gap: 6, borderRadius: 20, padding: "5px 11px 5px 5px", cursor: "pointer" }}
-              >
-                <span style={{ width: 26, height: 26, borderRadius: "50%", background: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>
-                  {profile.avatar}
-                </span>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: "#fff", maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {profile.name}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#CDEFE6", marginTop: 12, ...glass, borderRadius: 999, padding: "4px 10px" }}>
-          <span className="ala-live" /> Sincronizado en tiempo real con tu hogar
-        </div>
-      </div>
-    </div>
-  );
-}
-
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "inicio", label: "Inicio", icon: "🏠" },
+  { id: "lista", label: "Lista", icon: "🛒" },
   { id: "despensa", label: "Despensa", icon: "🥫" },
-  { id: "comprar", label: "Compras", icon: "🛒" },
-  { id: "hogar", label: "Hogar", icon: "🐾" },
+  { id: "precios", label: "Precios", icon: "💲" },
+  { id: "mas", label: "Más", icon: "☰" },
 ];
 
-function TabBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
+function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; counts: { lista: number } }) {
   return (
-    <nav
-      aria-label="Secciones"
-      style={{
-        position: "fixed",
-        bottom: 0,
-        left: 0,
-        right: 0,
-        zIndex: 20,
-        padding: "8px 12px calc(8px + env(safe-area-inset-bottom))",
-        display: "flex",
-        justifyContent: "center",
-        pointerEvents: "none",
-      }}
-    >
-      <div
-        style={{
-          pointerEvents: "auto",
-          display: "flex",
-          width: "100%",
-          maxWidth: 520,
-          background: "rgba(255,255,255,0.88)",
-          backdropFilter: "blur(14px)",
-          WebkitBackdropFilter: "blur(14px)",
-          border: `1px solid ${C.border}`,
-          borderRadius: 22,
-          boxShadow: "0 10px 30px rgba(16,24,40,0.12)",
-          padding: 5,
-        }}
-      >
+    <nav aria-label="Secciones" className="ala-tabbar">
+      <div className="ala-tabbar-inner">
         {TABS.map((t) => {
           const active = tab === t.id;
+          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : null;
           return (
             <button
               className={`ala-tab ala-press${active ? " is-active" : ""}`}
               aria-current={active ? "page" : undefined}
-              onClick={() => {
-                if (!active) {
-                  play("tap");
-                  vibrate(8);
-                }
-                setTab(t.id);
-                window.scrollTo({ top: 0 });
-              }}
-              style={{
-                flex: 1,
-                padding: "7px 0 6px",
-                border: "none",
-                borderRadius: 17,
-                background: active ? C.greenSoft : "transparent",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 1,
-                cursor: "pointer",
-              }}
+              onClick={() => onGo(t.id)}
               key={t.id}
             >
-              <span style={{ fontSize: 19, opacity: active ? 1 : 0.55 }}>{t.icon}</span>
-              <span style={{ fontSize: 10.5, fontWeight: active ? 800 : 600, color: active ? C.green : C.textMuted }}>{t.label}</span>
+              <span className="ala-tab-icon">
+                {t.icon}
+                {badge && <span className="ala-badge">{badge > 99 ? "99+" : badge}</span>}
+              </span>
+              <span className="ala-tab-label">{t.label}</span>
             </button>
           );
         })}

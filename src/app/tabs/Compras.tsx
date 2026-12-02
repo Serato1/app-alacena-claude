@@ -16,6 +16,9 @@ import { useHouseholdId } from "../../auth/household";
 import { priceKey, useBestPrices, usePriceUpdates } from "../../lib/prices";
 import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
+import { QuickAdd } from "../../components/QuickAdd";
+import { findByName } from "../../lib/assistant";
+import { guessCategory } from "../../lib/alacena";
 import {
   DeleteButton,
   Empty,
@@ -33,32 +36,11 @@ import {
 
 type Props = { data: AlacenaData; actions: Actions };
 
-export function Compras({ data, actions }: Props) {
-  const [view, setView] = useState<"lista" | "precios" | "donde">("lista");
-  return (
-    <div>
-      <Segmented
-        value={view}
-        onChange={setView}
-        options={[
-          { id: "lista", label: "📝 Mi lista" },
-          { id: "precios", label: "🔍 Precios" },
-          { id: "donde", label: "📍 Dónde" },
-        ]}
-      />
-      <div className="ala-view" key={view}>
-        {view === "lista" && <Lista data={data} actions={actions} />}
-        {view === "precios" && <Precios data={data} actions={actions} />}
-        {view === "donde" && <Donde data={data} />}
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- Lista
-function Lista({ data, actions }: Props) {
+export function Lista({ data, actions }: Props) {
   const householdId = useHouseholdId();
-  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", price: "", cat: "Carne" });
+  const [form, setForm] = useState({ name: "", qty: "", unit: "unid", price: "", cat: "Otros" });
+  const [scan, setScan] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [pref, setPref] = useState<PreferenciaSucursal>({ cadena: null, comuna: null, sucursalId: null });
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,7 +51,7 @@ function Lista({ data, actions }: Props) {
   function addFromCamera(name: string) {
     const n = name.trim();
     if (!n) return;
-    void actions.addShopping(n, 1, form.unit, 0, form.cat);
+    void actions.addShopping(n, 1, "unid", 0, guessCategory(n).shopping);
     vibrate(12);
     play("add");
     setNotice(`Agregado: ${n} · si quieres, edítalo para ponerle precio`);
@@ -97,29 +79,38 @@ function Lista({ data, actions }: Props) {
 
   return (
     <div>
-      <FormCard accent={C.blue}>
+      <QuickAdd
+        placeholder="Agregar… ej: 2 litros de leche"
+        color={C.blue}
+        onAdd={(items) => {
+          for (const it of items) {
+            const existing = findByName(data.shopping, it.name);
+            if (existing) void actions.updateShopping(existing.id, { qty: +(existing.qty + it.qty).toFixed(2) });
+            else void actions.addShopping(it.name, it.qty, it.unit, 0, guessCategory(it.name).shopping);
+          }
+          setNotice(`Agregado: ${items.map((i) => i.name).join(", ")}`);
+        }}
+      >
         <Row>
-          <Field placeholder="Ej: Leche" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v })} flex={2} />
+          <Field placeholder="Producto" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v, cat: guessCategory(v).shopping })} flex={2} />
           <Field placeholder="Cant." label="Cantidad" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} type="number" flex={1} />
         </Row>
         <Row>
           <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={SHOPPING_UNITS} flex={1} />
-          <Field placeholder="Precio unit. $" label="Precio unitario" value={form.price} onChange={(v) => setForm({ ...form, price: v })} type="number" flex={1} />
+          <Field placeholder="Precio $" label="Precio unitario" value={form.price} onChange={(v) => setForm({ ...form, price: v })} type="number" flex={1} />
         </Row>
         <Row>
           <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={SHOPPING_CATEGORIES} flex={1} />
         </Row>
         <HintBox hint={pantryHint(form.name, data.pantry)} />
-        <PrimaryButton onClick={add} label="Agregar a la lista" color={C.blue} />
-      </FormCard>
+        <PrimaryButton onClick={add} label="Agregar con estos detalles" color={C.blue} />
+      </QuickAdd>
 
-      <CameraCapture mode="add" onDetect={addFromCamera} />
+      <button className="ala-link" style={{ color: C.clay, marginTop: 10 }} onClick={() => setScan(!scan)}>
+        {scan ? "Cerrar cámara" : "📷 Agregar con la cámara (foto o código de barras)"}
+      </button>
+      {scan && <CameraCapture mode="add" onDetect={addFromCamera} />}
 
-      <div style={{ fontSize: 12, color: C.textMuted, marginTop: 8 }}>
-        {pref.cadena || pref.comuna
-          ? `Precios de ${pref.cadena ?? "todos los supermercados"}${pref.comuna ? ` · ${pref.comuna}` : ""}. Cámbialo en la pestaña Dónde.`
-          : "Elige tu sucursal en la pestaña Dónde para comparar precios."}
-      </div>
       {notice && (
         <div className="ala-view" style={{ fontSize: 12.5, color: C.text, marginTop: 6 }}>
           {notice}
@@ -171,7 +162,8 @@ function Lista({ data, actions }: Props) {
                 />
               );
             }
-            const hint = pantryHint(item.name, data.pantry);
+            const rawHint = pantryHint(item.name, data.pantry);
+            const hint = rawHint && rawHint.text.startsWith("No hay en la despensa") ? null : rawHint;
             return (
               <div key={item.id}>
                 <div className="ala-card" style={rowCard}>
@@ -374,7 +366,7 @@ function EditShopping({
 // ---------------------------------------------------------------- Precios
 const AUTO_REFRESH_MS = 2 * 60 * 1000;
 
-function Precios({ data, actions }: Props) {
+export function Precios({ data, actions }: Props) {
   const [query, setQuery] = useState("");
   const suggestions = [...new Set(data.shopping.map((i) => i.name))].slice(0, 12);
   return (
@@ -631,7 +623,7 @@ function PriceResults({ query, onUsePrice, inList }: { query: string; onUsePrice
 }
 
 // ---------------------------------------------------------------- Dónde comprar
-function Donde({ data }: { data: AlacenaData }) {
+export function Donde({ data }: { data: AlacenaData }) {
   const householdId = useHouseholdId();
   const [comuna, setComuna] = useState<string | null>(null);
   const [sucursalId, setSucursalId] = useState<string | null>(null);

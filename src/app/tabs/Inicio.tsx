@@ -12,7 +12,9 @@ const label = {
   marginBottom: 10,
 };
 
-export function Inicio({ data, profileName, onGo }: { data: AlacenaData; profileName: string | null; onGo: (t: Tab) => void }) {
+type Go = (t: Tab, sub?: "mascotas" | "deseos" | "actividad" | null) => void;
+
+export function Inicio({ data, profileName, onGo, onAssistant }: { data: AlacenaData; profileName: string | null; onGo: Go; onAssistant: () => void }) {
   const low = data.pantry.filter((p) => p.qty <= LOW_STOCK).sort((a, b) => a.qty - b.qty);
   const total = data.shopping.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
   const noPrice = data.shopping.filter((i) => !i.price).length;
@@ -30,11 +32,14 @@ export function Inicio({ data, profileName, onGo }: { data: AlacenaData; profile
         <div style={{ fontSize: 13, color: C.textMuted }}>Así está tu casa hoy.</div>
       </div>
 
-      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
-        <Stat value={data.pantry.length} label={data.pantry.length === 1 ? "producto" : "productos"} color={C.green} bg={C.greenSoft} onClick={() => onGo("despensa")} />
-        <Stat value={data.shopping.length} label="por comprar" color={C.blue} bg={C.blueSoft} onClick={() => onGo("comprar")} />
-        <Stat value={low.length} label="por agotarse" color={low.length ? C.red : C.textMuted} bg={low.length ? C.redSoft : C.inputBg} onClick={() => onGo("despensa")} />
+      <div className="ala-actions">
+        <ActionTile icon="🛒" title="Lista de compras" desc={data.shopping.length ? `${data.shopping.length} por comprar` : "Anotar lo que falta"} color={C.blue} bg={C.blueSoft} onClick={() => onGo("lista")} />
+        <ActionTile icon="🥫" title="Despensa" desc={`${data.pantry.length} ${data.pantry.length === 1 ? "producto" : "productos"} en casa`} color={C.green} bg={C.greenSoft} onClick={() => onGo("despensa")} />
+        <ActionTile icon="💲" title="Precios" desc="Comparar supermercados" color={C.gold} bg={C.goldSoft} onClick={() => onGo("precios")} />
+        <ActionTile icon="✨" title="Asistente" desc="Escribe o habla" color={C.clay} bg={C.claySoft} onClick={onAssistant} />
       </div>
+
+
 
       <section className="ala-card" style={panel}>
         <div style={label}>Se está acabando</div>
@@ -78,7 +83,7 @@ export function Inicio({ data, profileName, onGo }: { data: AlacenaData; profile
                 <span style={{ color: i.price > 0 ? C.text : C.textMuted }}>{i.price > 0 ? money(i.price * (i.qty || 1)) : "sin precio"}</span>
               </div>
             ))}
-            <More text="Ir a la lista de compras" onClick={() => onGo("comprar")} />
+            <More text="Ir a la lista de compras" onClick={() => onGo("lista")} />
           </>
         )}
       </section>
@@ -95,7 +100,7 @@ export function Inicio({ data, profileName, onGo }: { data: AlacenaData; profile
               <span style={{ color: C.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>{timeAgo(a.time)}</span>
             </div>
           ))}
-          <More text="Ver toda la actividad" onClick={() => onGo("hogar")} />
+          <More text="Ver toda la actividad" onClick={() => onGo("mas", "actividad")} />
         </section>
       )}
     </div>
@@ -151,4 +156,14 @@ function More({ text, onClick }: { text: string; onClick: () => void }) {
 
 function Muted({ text }: { text: string }) {
   return <div style={{ fontSize: 13.5, color: C.textMuted }}>{text}</div>;
+}
+
+function ActionTile({ icon, title, desc, color, bg, onClick }: { icon: string; title: string; desc: string; color: string; bg: string; onClick: () => void }) {
+  return (
+    <button className="ala-press ala-action" onClick={onClick} style={{ background: bg }}>
+      <span style={{ fontSize: 26 }}>{icon}</span>
+      <span style={{ fontWeight: 800, fontSize: 15, color }}>{title}</span>
+      <span style={{ fontSize: 12.5, color: C.textMuted }}>{desc}</span>
+    </button>
+  );
 }

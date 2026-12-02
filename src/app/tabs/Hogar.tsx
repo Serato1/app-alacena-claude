@@ -6,34 +6,12 @@ import { DeleteButton, Empty, Field, FormCard, LinkButton, PrimaryButton, Row, S
 
 type Props = { data: AlacenaData; actions: Actions };
 
-export function Hogar({ data, actions }: Props) {
-  const [view, setView] = useState<"mascotas" | "deseos" | "actividad">("mascotas");
-  return (
-    <div>
-      <Segmented
-        value={view}
-        onChange={setView}
-        options={[
-          { id: "mascotas", label: "🐾 Mascotas" },
-          { id: "deseos", label: "⭐ Deseos" },
-          { id: "actividad", label: "📋 Actividad" },
-        ]}
-      />
-      <div className="ala-view" key={view}>
-        {view === "mascotas" && <Mascotas data={data} actions={actions} />}
-        {view === "deseos" && <Deseos data={data} actions={actions} />}
-        {view === "actividad" && <Actividad data={data} />}
-      </div>
-    </div>
-  );
-}
-
 const toGrams = (amount: string, unit: string) => {
   const n = parseFloat(amount);
   return n > 0 ? (unit === "kg" ? n * 1000 : n) : 0;
 };
 
-function Mascotas({ data, actions }: Props) {
+export function Mascotas({ data, actions }: Props) {
   const [form, setForm] = useState({ name: "", kind: "Perro", foodName: "", amount: "", amountUnit: "kg", daily: "300" });
   const [editDaily, setEditDaily] = useState<Record<string, string | undefined>>({});
   const [refill, setRefill] = useState<Record<string, string | undefined>>({});
@@ -220,7 +198,7 @@ function safeLink(link: string): string | null {
   }
 }
 
-function Deseos({ data, actions }: Props) {
+export function Deseos({ data, actions }: Props) {
   const [form, setForm] = useState({ name: "", store: "", price: "", link: "" });
   function add() {
     if (!form.name.trim()) return;
@@ -298,7 +276,7 @@ function Deseos({ data, actions }: Props) {
 const ICONS: Record<string, string> = { add: "➕", remove: "🗑️", buy: "🛒", portion: "🍽️" };
 const BGS: Record<string, string> = { add: C.greenSoft, remove: C.redSoft, buy: C.blueSoft, portion: C.claySoft };
 
-function Actividad({ data }: { data: AlacenaData }) {
+export function Actividad({ data }: { data: AlacenaData }) {
   if (data.activity.length === 0) return <Empty text="Todavía no hay movimientos registrados." />;
   return (
     <div>

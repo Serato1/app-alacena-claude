@@ -10,6 +10,9 @@ import {
   type AlacenaData,
 } from "../../lib/alacena";
 import type { Actions } from "../../lib/useAlacena";
+import { QuickAdd } from "../../components/QuickAdd";
+import { findByName } from "../../lib/assistant";
+import { guessCategory } from "../../lib/alacena";
 import {
   Chip,
   DeleteButton,
@@ -36,8 +39,8 @@ export function Despensa({ data, actions }: Props) {
         value={view}
         onChange={setView}
         options={[
-          { id: "alacena", label: "🥫 Alacena" },
-          { id: "carniceria", label: "🥩 Carnicería" },
+          { id: "alacena", label: "🥫 Productos" },
+          { id: "carniceria", label: "🥩 Carnes por porción" },
         ]}
       />
       <div className="ala-view" key={view}>
@@ -69,17 +72,28 @@ function Alacena({ data, actions }: Props) {
 
   return (
     <div>
-      <FormCard accent={C.green}>
+      <QuickAdd
+        placeholder="Agregar… ej: 2 kg de arroz"
+        color={C.green}
+        onAdd={(items) => {
+          for (const it of items) {
+            const unit = ({ gr: "g", lt: "L" } as Record<string, string>)[it.unit] ?? it.unit;
+            const existing = findByName(data.pantry, it.name);
+            if (existing) void actions.changePantryQty(existing, it.qty);
+            else void actions.addPantry(it.name, it.qty, unit, guessCategory(it.name).pantry);
+          }
+        }}
+      >
         <Row>
-          <Field placeholder="Ej: Arroz" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v })} flex={2} />
+          <Field placeholder="Ej: Arroz" label="Producto" value={form.name} onChange={(v) => setForm({ ...form, name: v, cat: guessCategory(v).pantry })} flex={2} />
           <Field placeholder="Cant." label="Cantidad" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} type="number" flex={1} />
         </Row>
         <Row>
           <Select label="Unidad" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} options={PANTRY_UNITS} flex={1} />
           <Select label="Categoría" value={form.cat} onChange={(v) => setForm({ ...form, cat: v })} options={PANTRY_CATEGORIES} flex={1.4} />
         </Row>
-        <PrimaryButton onClick={add} label="Agregar a la alacena" color={C.green} />
-      </FormCard>
+        <PrimaryButton onClick={add} label="Agregar con estos detalles" color={C.green} />
+      </QuickAdd>
 
       {data.pantry.length > 0 && (
         <div style={{ marginTop: 16 }}>

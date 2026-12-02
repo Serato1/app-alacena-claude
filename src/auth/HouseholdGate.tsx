@@ -6,6 +6,7 @@ import { errorMessage } from "../lib/alacena";
 import { Logo } from "../components/Logo";
 import { AuthCard } from "./AuthGate";
 import { HouseholdContext } from "./household";
+import { SessionUIContext } from "./session";
 
 type Household = { id: string; name: string; owner_id: string };
 type Member = { user_id: string; display_name: string };
@@ -150,6 +151,42 @@ export function HouseholdGate({ session, children }: { session: Session; childre
 
   const showManagement = !active || managing;
 
+  const signOut = () =>
+    void run(async () => {
+      const r = await supabase.auth.signOut();
+      if (r.error) throw r.error;
+    });
+
+  if (!showManagement) {
+    return (
+      <SessionUIContext.Provider
+        value={{
+          email: session.user.email ?? "",
+          households,
+          activeId,
+          switchTo: (id) => {
+            setActiveId(id);
+            setError("");
+          },
+          openManage: () => setManaging(true),
+          signOut,
+        }}
+      >
+        <HouseholdContext.Provider value={active.id} key={`${session.user.id}:${active.id}`}>
+          {error && (
+            <div className="ha-error ha-banner" role="alert">
+              {error}
+              <button className="ha-small" disabled={busy} onClick={() => void run(loadHouseholds)}>
+                Reintentar
+              </button>
+            </div>
+          )}
+          {children(active.id, session)}
+        </HouseholdContext.Provider>
+      </SessionUIContext.Provider>
+    );
+  }
+
   return (
     <div className="ha-shell">
       <header className="ha-toolbar">
@@ -184,12 +221,7 @@ export function HouseholdGate({ session, children }: { session: Session; childre
           disabled={busy}
           aria-label="Cerrar sesión"
           title="Cerrar sesión"
-          onClick={() =>
-            void run(async () => {
-              const r = await supabase.auth.signOut();
-              if (r.error) throw r.error;
-            })
-          }
+          onClick={signOut}
         >
           <LogOut size={18} />
         </button>
@@ -360,11 +392,7 @@ export function HouseholdGate({ session, children }: { session: Session; childre
             </section>
           )}
         </main>
-      ) : (
-        <HouseholdContext.Provider value={active.id} key={`${session.user.id}:${active.id}`}>
-          {children(active.id, session)}
-        </HouseholdContext.Provider>
-      )}
+      ) : null}
     </div>
   );
 }

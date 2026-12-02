@@ -4,6 +4,7 @@ import "./styles.css";
 import { AuthGate } from "./auth/AuthGate";
 import { MainApp } from "./app/MainApp";
 import { Privacidad, Terminos } from "./pages/Legal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 function Root() {
   const path = window.location.pathname.replace(/\/+$/, "");
@@ -14,7 +15,9 @@ function Root() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Root />
+    <ErrorBoundary>
+      <Root />
+    </ErrorBoundary>
   </StrictMode>,
 );
 
