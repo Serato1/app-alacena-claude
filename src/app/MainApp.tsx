@@ -31,7 +31,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
-  const [assistant, setAssistant] = useState(false);
+  const [assistant, setAssistant] = useState<false | { ask?: string }>(false);
   const [homeMenu, setHomeMenu] = useState(false);
   const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
   // País detectado automáticamente al entrar (por la conexión; si no, la zona horaria del celular).
@@ -155,7 +155,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const active = ui.households.find((h) => h.id === ui.activeId);
 
   let content: ReactNode;
-  if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={() => setAssistant(true)} newOffers={newOffers} />;
+  if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={(ask?: string) => setAssistant({ ask })} newOffers={newOffers} />;
   else if (tab === "lista")
     content = (
       <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
@@ -327,13 +327,13 @@ export function MainApp({ householdId, session }: { householdId: string; session
         {content}
       </main>
 
-      <button className="ala-fab ala-press" onClick={() => setAssistant(true)} aria-label="Abrir asistente" title="Asistente">
+      <button className="ala-fab ala-press" onClick={() => setAssistant({})} aria-label="Abrir asistente" title="Asistente">
         ✨
       </button>
 
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
-      {assistant && <Assistant data={data} actions={actions} onClose={() => setAssistant(false)} />}
+      {assistant && <Assistant data={data} actions={actions} initialAsk={assistant.ask} onClose={() => setAssistant(false)} />}
       {homeMenu && (
         <div className="ala-sheet-backdrop" onClick={() => setHomeMenu(false)}>
           <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Elegir hogar">

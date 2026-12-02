@@ -1,5 +1,10 @@
 // Puente entre el asistente con IA y los datos del hogar.
 import { guessCategory, money, type AlacenaData } from "./alacena";
+import { analyze } from "./tracking";
+import { activeCountry } from "./country";
+import { buscarPrecios, buscarProductos } from "./api";
+import { relevance } from "../../shared/text";
+import { INTERESTS } from "../../shared/interests";
 import { findByName } from "./assistant";
 import type { Actions } from "./useAlacena";
 
@@ -46,6 +51,13 @@ export function buildContext(d: AlacenaData): string {
     `Carnes en porciones: ${fmt(d.butcher.slice(0, 30).map((b) => `${b.name} quedan ${Math.round(b.remainingGrams)} g`))}`,
     `Mascotas: ${fmt(d.pets.slice(0, 10).map((p) => `${p.name} (${p.kind}) quedan ${Math.round(p.remainingGrams)} g, ${p.dailyGrams} g/día`))}`,
     `Deseos: ${fmt(d.wishlist.slice(0, 50).map((w) => `${w.name}${w.price ? ` ${money(w.price)}` : ""}${w.done ? " (comprado)" : ""}`))}`,
+    `Precios que siguen: ${fmt(
+      d.tracked.slice(0, 30).map((t) => {
+        const a = analyze(t, d.pricePoints);
+        return `${t.name} en ${t.store}: ahora ${a.current != null ? money(a.current) : "sin precio"}; veredicto "${a.title}"${a.min ? `; mínimo ${money(a.min.price)}` : ""}${a.avg ? `; promedio ${money(a.avg)}` : ""}${t.targetPrice ? `; objetivo ${money(t.targetPrice)}` : ""}`;
+      }),
+    )}`,
+    `Intereses para ofertas: ${fmt([...(d.interests?.interests ?? []).map((k) => INTERESTS.find((i) => i.key === k)?.label ?? k), ...(d.interests?.keywords ?? [])])}`,
     `Recordatorios pendientes: ${fmt(
       d.reminders
         .filter((r) => !r.done)
@@ -123,12 +135,22 @@ export function describeAction(a: AIAction): string {
     case "add_reminder": return `⏰ Recordatorio: ${a.text || n}`;
     case "complete_reminder": return `✅ Recordatorio hecho: ${a.text || n}`;
     case "remove_reminder": return `🗑️ Recordatorio borrado: ${a.text || n}`;
+    case "track_price": return `📈 Siguiendo el precio: ${n}`;
+    case "use_portion": return `🥩 Porción usada: ${n}${a.qty ? ` (${a.qty})` : ""}`;
+    case "feed_pet": return `🐾 Comida dada a ${n}`;
+    case "refill_pet": return `🐾 Comida agregada para ${n}${a.qty ? ` (${a.qty >= 1000 ? `${a.qty / 1000} kg` : `${a.qty} g`})` : ""}`;
     default: return "";
   }
 }
 
+/** Operación para deshacer un cambio hecho por el asistente. */
+export type UndoOp = { kind: "shopping" | "pantry" | "wish" | "reminder" | "tracked"; name: string };
+
+/** País y moneda para el asistente, ej. "Perú (PEN)". */
+export const countryLabel = () => `${activeCountry().name} (${activeCountry().currency})`;
+
 /** Ejecuta las acciones devueltas por la IA. Devuelve frases cortas de lo que no se pudo hacer. */
-export async function runActions(list: AIAction[], data: AlacenaData, actions: Actions, userText = ""): Promise<string[]> {
+export async function runActions(list: AIAction[], data: AlacenaData, actions: Actions, userText = "", undo: UndoOp[] = []): Promise<string[]> {
   const problems: string[] = [];
   for (const a of list) {
     const name = (a.name ?? "").trim();
@@ -139,7 +161,10 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           const existing = findByName(data.shopping, name);
           const qty = validQty(a.qty) ?? 1;
           if (existing) await actions.updateShopping(existing.id, { qty: +(existing.qty + qty).toFixed(2), ...(validPrice(a.price) ? { price: validPrice(a.price) } : {}) });
-          else await actions.addShopping(name, qty, shopUnit(a.unit) ?? "unid", validPrice(a.price) ?? 0, a.category || guessCategory(name).shopping);
+          else {
+            await actions.addShopping(name, qty, shopUnit(a.unit) ?? "unid", validPrice(a.price) ?? 0, a.category || guessCategory(name).shopping);
+            undo.push({ kind: "shopping", name });
+          }
           break;
         }
         case "update_shopping": {
@@ -174,7 +199,10 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           const existing = findByName(data.pantry, name);
           const qty = validQty(a.qty) ?? 1;
           if (existing) await actions.changePantryQty(existing, qty);
-          else await actions.addPantry(name, qty, pantryUnit(a.unit) ?? "unid", a.category || guessCategory(name).pantry, validDate(a.expires_on) ?? null);
+          else {
+            await actions.addPantry(name, qty, pantryUnit(a.unit) ?? "unid", a.category || guessCategory(name).pantry, validDate(a.expires_on) ?? null);
+            undo.push({ kind: "pantry", name });
+          }
           if (existing && validDate(a.expires_on)) await actions.updatePantry(existing.id, { expiresOn: validDate(a.expires_on)! });
           break;
         }
@@ -200,7 +228,10 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           break;
         }
         case "add_wish":
-          if (name) await actions.addWish(name, "", validPrice(a.price) ?? 0, "");
+          if (name) {
+            await actions.addWish(name, "", validPrice(a.price) ?? 0, "");
+            undo.push({ kind: "wish", name });
+          }
           break;
         case "update_wish": {
           const item = findByName(data.wishlist, name);
@@ -227,6 +258,61 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           const due = Number.isFinite(parsed) ? parsed : guessDue(userText);
           a.due_at = due ? new Date(due).toISOString() : undefined;
           await actions.addReminder(text.slice(0, 300), due);
+          undo.push({ kind: "reminder", name: text.slice(0, 300) });
+          break;
+        }
+        case "track_price": {
+          if (!name) break;
+          // Busca el producto en los supermercados del país; en Chile también en tiendas (Knasta).
+          const r = await buscarPrecios(name).catch(() => null);
+          const q = (r?.quotes ?? []).map((x) => ({ x, s: relevance(name, x.productName) })).sort((p1, p2) => p2.s - p1.s)[0];
+          if (q && q.s >= 0.5) {
+            await actions.trackProduct({ name: q.x.productName, store: q.x.store, source: "super", query: name, url: q.x.url, price: q.x.price, listPrice: q.x.listPrice });
+            undo.push({ kind: "tracked", name: q.x.productName });
+            a.name = `${q.x.productName} (${q.x.store}, ${money(q.x.price)})`;
+            break;
+          }
+          if (activeCountry().code === "CL") {
+            const k = await buscarProductos(name).catch(() => null);
+            const p = (k?.products ?? []).map((x) => ({ x, s: relevance(name, x.title) })).sort((p1, p2) => p2.s - p1.s)[0];
+            if (p && p.s >= 0.5) {
+              await actions.trackProduct({
+                name: p.x.title,
+                store: p.x.store,
+                source: "knasta",
+                knastaKid: p.x.kid,
+                query: name,
+                url: p.x.url,
+                image: p.x.image,
+                price: p.x.price,
+                hints: { prevPrice: p.x.prevPrice, prevDay: p.x.prevDay, bestPrice: p.x.bestPrice, bestDay: p.x.bestDay },
+              });
+              undo.push({ kind: "tracked", name: p.x.title });
+              a.name = `${p.x.title} (${p.x.store}, ${money(p.x.price)})`;
+              break;
+            }
+          }
+          problems.push(`no encontré “${name}” en las tiendas para seguir su precio`);
+          break;
+        }
+        case "use_portion": {
+          const item = findByName(data.butcher, name);
+          if (!item) {
+            problems.push(`no encontré “${name}” en la carnicería`);
+            break;
+          }
+          await actions.usePortion(item, Math.max(1, Math.round(validQty(a.qty) ?? 1)));
+          break;
+        }
+        case "feed_pet":
+        case "refill_pet": {
+          const pet = findByName(data.pets, name);
+          if (!pet) {
+            problems.push(`no encontré a “${name}” en mascotas`);
+            break;
+          }
+          if (a.type === "feed_pet") await actions.feedPet(pet, Math.max(1, Math.round(validQty(a.qty) ?? 1)));
+          else await actions.refillPet(pet, Math.round(validQty(a.qty) ?? 0));
           break;
         }
         case "complete_reminder":
@@ -249,4 +335,32 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
     }
   }
   return problems;
+}
+
+/** Deshace lo que agregó el asistente (busca por nombre en los datos actuales). */
+export async function runUndo(ops: UndoOp[], data: AlacenaData, actions: Actions): Promise<number> {
+  let n = 0;
+  for (const op of ops) {
+    try {
+      if (op.kind === "shopping") {
+        const it = findByName(data.shopping, op.name);
+        if (it) (await actions.removeShopping(it), n++);
+      } else if (op.kind === "pantry") {
+        const it = findByName(data.pantry, op.name);
+        if (it) (await actions.removePantry(it), n++);
+      } else if (op.kind === "wish") {
+        const it = findByName(data.wishlist, op.name);
+        if (it) (await actions.removeWish(it), n++);
+      } else if (op.kind === "reminder") {
+        const it = [...data.reminders].reverse().find((r) => r.text === op.name);
+        if (it) (await actions.removeReminder(it), n++);
+      } else if (op.kind === "tracked") {
+        const it = [...data.tracked].reverse().find((t) => t.name === op.name);
+        if (it) (await actions.untrackProduct(it.id), n++);
+      }
+    } catch {
+      /* se ignora: quizás ya no existe */
+    }
+  }
+  return n;
 }

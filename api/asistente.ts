@@ -30,6 +30,8 @@ export async function POST(req: Request): Promise<Response> {
       context: String(body?.context ?? "").slice(0, 30_000),
       now: String(body?.now ?? new Date().toISOString()).slice(0, 60),
       audio,
+      country: typeof body?.country === "string" ? body.country.slice(0, 60) : undefined,
+      lookupResults: typeof body?.lookupResults === "string" && body.lookupResults.trim() ? body.lookupResults.slice(0, 8000) : undefined,
     });
     return json(out);
   } catch (e) {

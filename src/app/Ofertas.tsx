@@ -37,7 +37,7 @@ const SEEN_KEY = "alacena-ofertas-vistas";
 
 type Prefs = AlacenaData["interests"];
 
-async function fetchOffers(prefs: Prefs): Promise<OffersResponse> {
+export async function fetchOffers(prefs: Prefs): Promise<OffersResponse> {
   const country = activeCountry().code;
   const st = country === "CL" ? solotodoCategories(prefs?.interests ?? []) : [];
   const qs = [st.length ? `st=${st.join(",")}` : "", `country=${country}`].filter(Boolean).join("&");

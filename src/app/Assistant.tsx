@@ -2,11 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { C, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
-import { buildContext, describeAction, localNowISO, runActions, type AIAction } from "../lib/aiActions";
+import { buildContext, countryLabel, describeAction, localNowISO, runActions, runUndo, type AIAction, type UndoOp } from "../lib/aiActions";
+import { fetchOffers, isForYou, offerInterests } from "./Ofertas";
+import { relevance } from "../../shared/text";
+import { classify } from "../../shared/interests";
+import { unitPrice } from "../../shared/units";
 import { authHeaders, buscarPrecios } from "../lib/api";
 import { play, vibrate } from "../lib/sound";
 
-type Msg = { from: "user" | "bot"; text: string; chips?: string[] };
+type Msg = { from: "user" | "bot"; text: string; chips?: string[]; undo?: UndoOp[]; undone?: boolean };
+type Lookup = { kind: "prices" | "offers"; query: string };
+type AIOut = { reply: string; transcript?: string; actions: AIAction[]; lookups?: Lookup[]; suggestions?: string[] };
 type AIStatus = { ai: boolean; voice: boolean } | null;
 
 // Reconocimiento de voz del navegador (gratis, lo procesa el teléfono o el navegador).
@@ -36,17 +42,30 @@ const blobToBase64 = (b: Blob) =>
     r.readAsDataURL(b);
   });
 
-export function Assistant({ data, actions, onClose }: { data: AlacenaData; actions: Actions; onClose: () => void }) {
+/** Primeras sugerencias según lo que hay en el hogar. */
+function openingChips(d: AlacenaData): string[] {
+  const chips: string[] = [];
+  if (d.shopping.length) chips.push("¿Dónde conviene comprar mi lista?");
+  const t = d.tracked[0];
+  if (t) chips.push(`¿Conviene comprar ${t.name.split(" ").slice(0, 3).join(" ")}?`);
+  chips.push("¿Qué hay en oferta para mí?");
+  chips.push("¿Qué cocino hoy?");
+  if (chips.length < 4) chips.push("Recuérdame comprar pan mañana");
+  return chips.slice(0, 4);
+}
+
+export function Assistant({ data, actions, onClose, initialAsk }: { data: AlacenaData; actions: Actions; onClose: () => void; initialAsk?: string }) {
   const [msgs, setMsgs] = useState<Msg[]>([
     {
       from: "bot",
-      text: "¡Hola! Soy tu asistente de Kasa. Escríbeme o toca 🎤 y dime qué necesitas.",
-      chips: ["¿Qué me falta?", "¿Qué cocino hoy?", "Recuérdame comprar pan mañana", "Ayuda"],
+      text: "¡Hola! Soy tu asistente de Kasa ✨ Pregúntame precios, ofertas o qué cocinar, o pídeme cambios en tus listas. Escribe o toca 🎤.",
+      chips: openingChips(data),
     },
   ]);
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyText, setBusyText] = useState("Pensando…");
   const [status, setStatus] = useState<AIStatus>(null);
   const recRef = useRef<SpeechRec | null>(null);
   const mediaRef = useRef<MediaRecorder | null>(null);
@@ -61,6 +80,8 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [msgs, busy]);
   useEffect(() => {
+    // Pregunta que viene de una sugerencia de Inicio: se envía al abrir.
+    if (initialAsk) window.setTimeout(() => void handleRef.current(initialAsk), 50);
     fetch("/api/asistente")
       .then((r) => (r.ok ? r.json() : { ai: false, voice: false }))
       .then((j: AIStatus) => setStatus(j ?? { ai: false, voice: false }))
@@ -77,56 +98,108 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
   // Motivo por el que la IA no respondió la última vez (para explicarlo en modo básico).
   const aiFailRef = useRef<"sin_ia" | "red" | "sesion" | "limite" | "error" | null>(null);
 
-  async function askAI(q: string, audio?: { mimeType: string; data: string }): Promise<boolean> {
-    const history = [...msgsRef.current, { from: "user" as const, text: q }]
-      .slice(-12)
-      .map((m) => ({ role: m.from === "user" ? "user" : "assistant", text: m.text }));
+  /** Una vuelta al servidor de IA. Devuelve la respuesta, o null si no se pudo (y por qué en aiFailRef). */
+  async function callAI(history: Array<{ role: string; text: string }>, audio?: { mimeType: string; data: string }, lookupResults?: string): Promise<AIOut | null> {
     let res: Response;
     try {
       res = await fetch("/api/asistente", {
         method: "POST",
         headers: { "content-type": "application/json", ...(await authHeaders()) },
-        body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio }),
+        body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio, country: countryLabel(), lookupResults }),
       });
     } catch {
       aiFailRef.current = "red";
-      return false;
+      return null;
     }
     if (res.status === 501) {
       aiFailRef.current = "sin_ia";
       setStatus({ ai: false, voice: false });
-      return false;
+      return null;
     }
     if (res.status === 401) {
       aiFailRef.current = "sesion";
-      return false;
+      return null;
     }
     if (res.status === 429) {
       aiFailRef.current = "limite";
       say({ from: "bot", text: "Usé mucho la IA en poco rato 😅 Espera un minuto. Mientras tanto te respondo en modo básico." });
-      return false;
+      return null;
     }
     if (!res.ok) {
       aiFailRef.current = "error";
-      return false;
+      return null;
     }
     aiFailRef.current = null;
     if (status?.ai !== true) setStatus({ ai: true, voice: true });
-    const out = (await res.json()) as { reply: string; transcript?: string; actions: AIAction[] };
+    return (await res.json()) as AIOut;
+  }
+
+  /** Consulta datos reales que pidió la IA (precios en vivo y ofertas) y los resume en texto. */
+  async function runLookups(list: Lookup[]): Promise<string> {
+    const parts = await Promise.all(
+      list.map(async (l) => {
+        if (l.kind === "prices") {
+          setBusyText(`🔎 Buscando precios de “${l.query}”…`);
+          const r = await buscarPrecios(l.query).catch(() => null);
+          const lines = (r?.quotes ?? []).slice(0, 8).map((x) => {
+            const up = unitPrice(x.price, x.productName);
+            return `• ${x.store}: ${x.productName} — ${money(x.price)}${up ? ` (${up.label})` : ""}${x.listPrice ? ` (antes ${money(x.listPrice)}, en oferta)` : ""}${x.promo ? ` [${x.promo}]` : ""}`;
+          });
+          return `Precios en vivo de “${l.query}” (ordenados del más conveniente al menos):\n${lines.length ? lines.join("\n") : r?.error ?? "Sin resultados."}`;
+        }
+        setBusyText(l.query ? `🔥 Buscando ofertas de “${l.query}”…` : "🔥 Revisando las ofertas de hoy…");
+        const r = await fetchOffers(dataRef.current.interests).catch(() => null);
+        const all = r?.offers ?? [];
+        const q = l.query.trim();
+        const qi = q ? classify(q) : [];
+        const picked = (q
+          ? all.filter((o) => relevance(q, `${o.title} ${o.store ?? ""}`) >= 0.5 || offerInterests(o).some((i) => qi.includes(i)))
+          : all.filter((o) => isForYou(o, dataRef.current.interests))
+        ).slice(0, 8);
+        const lines = picked.map(
+          (o) => `• ${o.title.split("\n")[0].slice(0, 140)}${o.price ? ` — ${money(o.price)}` : ""}${o.store ? ` en ${o.store}` : ""}${o.oldPrice ? ` (antes ${money(o.oldPrice)})` : ""}${o.pct ? ` -${o.pct}%` : ""}`,
+        );
+        return `Ofertas actuales${q ? ` de “${q}”` : " para el hogar"}:\n${lines.length ? lines.join("\n") : "No hay ofertas que calcen ahora."}`;
+      }),
+    );
+    return parts.join("\n\n");
+  }
+
+  async function askAI(q: string, audio?: { mimeType: string; data: string }): Promise<boolean> {
+    const history = [...msgsRef.current, { from: "user" as const, text: q }]
+      .slice(-12)
+      .map((m) => ({ role: m.from === "user" ? "user" : "assistant", text: m.text }));
+    setBusyText("Pensando…");
+    let out = await callAI(history, audio);
+    if (!out) return false;
     if (audio && out.transcript) {
+      const t = out.transcript;
       setMsgs((x) => {
         const copy = [...x];
         for (let i = copy.length - 1; i >= 0; i--) {
           if (copy[i].from === "user") {
-            copy[i] = { ...copy[i], text: `🎤 ${out.transcript}` };
+            copy[i] = { ...copy[i], text: `🎤 ${t}` };
             break;
           }
         }
         return copy;
       });
+      history[history.length - 1] = { role: "user", text: t };
+    }
+    // Modo agente: si la IA pide datos reales, se consultan en vivo y se le devuelven para la respuesta final.
+    if (out.lookups?.length) {
+      const results = await runLookups(out.lookups);
+      setBusyText("✍️ Preparando la respuesta…");
+      const final = await callAI(history, undefined, results);
+      if (!final) {
+        say({ from: "bot", text: `Esto encontré:\n\n${results}` });
+        return true;
+      }
+      out = { ...final, transcript: out.transcript };
     }
     const userText = out.transcript || q;
-    const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions, userText) : [];
+    const undo: UndoOp[] = [];
+    const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions, userText, undo) : [];
     if (out.actions?.length) {
       play("add");
       vibrate(12);
@@ -147,6 +220,8 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
         out.reply +
         (done.length ? `\n\nCambios hechos:\n${done.join("\n")}` : "") +
         (problems.length ? `\n(Ojo: ${problems.join("; ")}.)` : ""),
+      chips: out.suggestions?.length ? out.suggestions : undefined,
+      undo: undo.length ? undo : undefined,
     });
     return true;
   }
@@ -307,6 +382,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
     }
   }
 
+  const handleRef = useRef<(q: string) => Promise<void>>(async () => undefined);
   async function handle(input: string, audio?: { mimeType: string; data: string }) {
     const q = input.trim();
     if (!q && !audio) return;
@@ -328,6 +404,8 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
       setBusy(false);
     }
   }
+
+  handleRef.current = (q: string) => handle(q);
 
   async function recordAudio() {
     if (mediaRef.current?.state === "recording") {
@@ -442,6 +520,21 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
               >
                 {m.text}
               </div>
+              {m.undo && (
+                <button
+                  className="ala-chip"
+                  disabled={busy || m.undone}
+                  onClick={async () => {
+                    play("tap");
+                    const n = await runUndo(m.undo!, dataRef.current, actions);
+                    setMsgs((x) => x.map((y, k) => (k === i ? { ...y, undone: true } : y)));
+                    say({ from: "bot", text: n ? "Listo, lo deshice ↩️" : "No encontré qué deshacer (quizás ya se cambió)." });
+                  }}
+                  style={{ marginTop: 6, opacity: m.undone ? 0.5 : 1 }}
+                >
+                  {m.undone ? "Deshecho" : "↩️ Deshacer"}
+                </button>
+              )}
               {m.chips && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
                   {m.chips.map((c) => (
@@ -455,7 +548,7 @@ export function Assistant({ data, actions, onClose }: { data: AlacenaData; actio
           ))}
           {busy && (
             <div style={{ alignSelf: "flex-start", fontSize: 13, color: C.textMuted, padding: "6px 4px" }} className="ala-pulse">
-              Pensando…
+              {busyText}
             </div>
           )}
           <div ref={endRef} />

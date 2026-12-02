@@ -4,6 +4,10 @@ import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
 import type { MoreView, Tab } from "../MainApp";
 import { activeCountry } from "../../lib/country";
+import { analyze } from "../../lib/tracking";
+import { guessCategory } from "../../lib/alacena";
+import { findByName } from "../../lib/assistant";
+import { play, vibrate } from "../../lib/sound";
 
 const LOW_STOCK = 1;
 const label = {
@@ -29,7 +33,7 @@ export function Inicio({
   actions: Actions;
   profileName: string | null;
   onGo: Go;
-  onAssistant: () => void;
+  onAssistant: (ask?: string) => void;
   newOffers: number;
 }) {
   const low = data.pantry.filter((p) => p.qty <= LOW_STOCK).sort((a, b) => a.qty - b.qty);
@@ -48,6 +52,8 @@ export function Inicio({
         </div>
         <div style={{ fontSize: 13, color: C.textMuted }}>Así está tu casa hoy.</div>
       </div>
+
+      <SmartCard data={data} actions={actions} onGo={onGo} onAssistant={onAssistant} newOffers={newOffers} />
 
       <div className="ala-actions">
         <ActionTile icon="🛒" title="Lista de compras" desc={data.shopping.length ? `${data.shopping.length} por comprar` : "Anotar lo que falta"} color={C.blue} bg={C.blueSoft} onClick={() => onGo("lista")} />
@@ -282,6 +288,92 @@ function Expiring({ data, onGo }: { data: AlacenaData; onGo: Go }) {
         );
       })}
       <More text="Ver la despensa" onClick={() => onGo("despensa")} />
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Kasa te sugiere
+type Insight = { icon: string; text: string; action: string; run: () => void };
+
+/** Sugerencias del momento, calculadas con los datos del hogar (sin IA, al instante). */
+function SmartCard({
+  data,
+  actions,
+  onGo,
+  onAssistant,
+  newOffers,
+}: {
+  data: AlacenaData;
+  actions: Actions;
+  onGo: Go;
+  onAssistant: (ask?: string) => void;
+  newOffers: number;
+}) {
+  const items: Insight[] = [];
+  // 1. Se acabó o queda poco y no está en la lista.
+  const missing = data.pantry.filter((p) => p.qty <= 0 && !findByName(data.shopping, p.name)).slice(0, 4);
+  if (missing.length) {
+    const names = missing.map((p) => p.name);
+    items.push({
+      icon: "🛒",
+      text: `Se acabó ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`}.`,
+      action: "Agregar a la lista",
+      run: () => {
+        play("add");
+        vibrate(12);
+        for (const p of missing) void actions.addShopping(p.name, 1, "unid", 0, guessCategory(p.name).shopping);
+      },
+    });
+  }
+  // 2. Un producto seguido está en su mejor momento.
+  const best = data.tracked.map((t) => ({ t, a: analyze(t, data.pricePoints) })).find((x) => x.a.verdict === "comprar");
+  if (best) {
+    items.push({
+      icon: "📉",
+      text: `${best.t.name.split(" ").slice(0, 4).join(" ")} está a ${best.a.current != null ? money(best.a.current) : "buen precio"}: ${best.a.title.toLowerCase()}.`,
+      action: "Ver",
+      run: () => onGo("mas", "seguimiento"),
+    });
+  }
+  // 3. Algo vence pronto: idea de receta.
+  const exp = data.pantry.filter((p) => p.qty > 0 && p.expiresOn && (daysUntil(p.expiresOn) ?? 99) <= 2 && (daysUntil(p.expiresOn) ?? -9) >= 0)[0];
+  if (exp) {
+    items.push({
+      icon: "🍳",
+      text: `${exp.name}: ${(expiryText(exp.expiresOn!)?.text ?? "vence pronto").toLowerCase()}. Úsalo antes de que se pierda.`,
+      action: "¿Qué cocino?",
+      run: () => onAssistant(`¿Qué puedo cocinar con ${exp.name} y lo que tengo en la despensa?`),
+    });
+  }
+  // 4. Ofertas nuevas de sus intereses.
+  if (newOffers > 0) items.push({ icon: "🔥", text: `${newOffers} ofertas nuevas de lo que les interesa.`, action: "Ver", run: () => onGo("ofertas") });
+  // 5. Lista con varios productos: dónde conviene.
+  if (data.shopping.length >= 3 && items.length < 3) {
+    items.push({
+      icon: "🧾",
+      text: `Tienes ${data.shopping.length} productos por comprar.`,
+      action: "¿Dónde conviene?",
+      run: () => onAssistant("¿En qué supermercado me conviene comprar mi lista de compras?"),
+    });
+  }
+  if (!items.length) return null;
+  return (
+    <section className="ala-smart" aria-label="Kasa te sugiere">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase" }}>✨ Kasa te sugiere</span>
+        <button className="ala-smart-ask" onClick={() => onAssistant()}>
+          Preguntar algo
+        </button>
+      </div>
+      {items.slice(0, 3).map((it, i) => (
+        <div key={i} className="ala-smart-row">
+          <span style={{ fontSize: 20 }}>{it.icon}</span>
+          <span style={{ flex: 1, fontSize: 13.5, lineHeight: 1.35 }}>{it.text}</span>
+          <button className="ala-smart-btn ala-press" onClick={it.run}>
+            {it.action}
+          </button>
+        </div>
+      ))}
     </section>
   );
 }
