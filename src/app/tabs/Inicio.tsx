@@ -1,4 +1,5 @@
 import { C, CATEGORY_COLORS, daysUntil, expiryText, money, timeAgo, type AlacenaData, type PantryItem, type Reminder } from "../../lib/alacena";
+import { Avatar } from "../../components/Avatar";
 import { NotifyButton } from "../Settings";
 import type { Actions } from "../../lib/useAlacena";
 import { panel } from "../../components/ui";
@@ -134,7 +135,7 @@ export function Inicio({
           <div style={label}>Lo último en la casa</div>
           {recent.map((a) => (
             <div style={{ display: "flex", gap: 8, padding: "5px 0", fontSize: 13.5 }} key={a.id}>
-              <span>{a.avatar ?? "🙂"}</span>
+              <Avatar value={a.avatar} size={22} />
               <span style={{ flex: 1 }}>
                 <strong style={{ fontWeight: 700 }}>{a.who}</strong> {a.text}
               </span>

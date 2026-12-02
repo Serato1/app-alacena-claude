@@ -71,6 +71,10 @@ export function Privacidad() {
               <b>Preferencias en tu dispositivo.</b> El nombre y avatar que eliges mostrar, la sucursal preferida y si el sonido está activo se
               guardan solo en tu teléfono o computador, no en el servidor.
             </>,
+            <>
+              <b>Foto de perfil (opcional).</b> Si eliges una foto, se guarda achicada en el almacenamiento de la app con un enlace difícil de
+              adivinar, para que tu familia la vea junto a tus movimientos. Si no subes una, no se guarda ninguna imagen.
+            </>,
           ]}
         />
         <P>No se pide ni se guarda tu dirección, tu teléfono, tus medios de pago ni tu ubicación.</P>

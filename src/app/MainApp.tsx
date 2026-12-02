@@ -5,6 +5,8 @@ import { loadSoundPref, play, setSoundPref, vibrate } from "../lib/sound";
 import { useAlacena } from "../lib/useAlacena";
 import { useSessionUI } from "../auth/session";
 import { Logo } from "../components/Logo";
+import { Avatar, isPhoto } from "../components/Avatar";
+import { supabase } from "../lib/supabase";
 import { Segmented } from "../components/ui";
 import { Inicio } from "./tabs/Inicio";
 import { Despensa } from "./tabs/Despensa";
@@ -149,6 +151,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
       <ProfileSetup
         initial={profile ?? { name: suggested, avatar: "🙂" }}
         onSave={saveProfile}
+        userId={session.user.id}
         onCancel={profile ? () => setEditingProfile(false) : null}
       />
     );
@@ -269,7 +272,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
           <NotifyButton />
           <ThemeRow />
-          <MenuItem icon={profile?.avatar ?? "🙂"} title="Mi perfil" desc={`${profile?.name ?? ""} · ${ui.email}`} onClick={() => setEditingProfile(true)} />
+          <MenuItem icon={<Avatar value={profile?.avatar} size={26} />} title="Mi perfil" desc={`${profile?.name ?? ""} · ${ui.email}`} onClick={() => setEditingProfile(true)} />
           <MenuItem
             icon={soundOn ? "🔊" : "🔇"}
             title={soundOn ? "Sonidos activados" : "Sonidos desactivados"}
@@ -302,7 +305,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
             <span className="ala-live" /> En vivo
           </span>
           <button className="ala-avatar-btn" onClick={() => go("mas")} aria-label="Mi perfil y opciones">
-            {profile?.avatar ?? "🙂"}
+            <Avatar value={profile?.avatar} size={30} />
           </button>
         </div>
       </header>
@@ -394,7 +397,7 @@ function MenuGroup({ children }: { children: ReactNode }) {
   return <div className="ala-menu-group">{children}</div>;
 }
 
-function MenuItem({ icon, title, desc, onClick, danger }: { icon: string; title: string; desc?: string; onClick: () => void; danger?: boolean }) {
+function MenuItem({ icon, title, desc, onClick, danger }: { icon: ReactNode; title: string; desc?: string; onClick: () => void; danger?: boolean }) {
   return (
     <button className="ala-menu-row" onClick={onClick}>
       <span className="ala-menu-icon">{icon}</span>
@@ -407,16 +410,111 @@ function MenuItem({ icon, title, desc, onClick, danger }: { icon: string; title:
   );
 }
 
-function ProfileSetup({ initial, onSave, onCancel }: { initial: Profile; onSave: (p: Profile) => void; onCancel: (() => void) | null }) {
+const EMOJI_GROUPS: Array<{ label: string; items: string[] }> = [
+  { label: "Caras", items: ["🙂", "😀", "😎", "🥰", "😇", "🤓", "🥳", "😴", "🤠", "😺", "🤖", "👽"] },
+  { label: "Personas", items: ["👩", "👨", "🧑", "👧", "👦", "👶", "👵", "👴", "🧑‍🍳", "👩‍🍳", "👨‍🍳", "🧕", "👱‍♀️", "👱‍♂️", "🧔", "👩‍🦱", "👨‍🦱", "👩‍🦰", "👩‍🦳", "🧑‍🎓"] },
+  { label: "Animales", items: ["🐶", "🐱", "🐰", "🦊", "🐼", "🐨", "🦁", "🐯", "🐸", "🐵", "🦄", "🐝", "🦋", "🐢", "🐙", "🦜"] },
+  { label: "Comida", items: ["🍎", "🥑", "🍕", "🍔", "🌮", "🍣", "🍩", "🧁", "🍓", "🍉", "☕", "🧋"] },
+  { label: "Otros", items: ["⭐", "🌈", "🔥", "🌸", "🌻", "⚽", "🎮", "🎸", "🚀", "💎", "🏡", "❤️"] },
+];
+
+/** Recorta al centro y achica la foto (256 px, JPEG) para subirla rápido. */
+async function squareJpeg(file: File, size = 256): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("foto"))), "image/jpeg", 0.85));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** ¿El texto es un solo emoji (incluye combinados como 👩‍🍳 y banderas)? */
+function singleEmoji(t: string): string | null {
+  const v = t.trim();
+  if (!v) return null;
+  const seg = typeof Intl !== "undefined" && "Segmenter" in Intl ? [...new (Intl as unknown as { Segmenter: new (l: string, o: object) => { segment: (s: string) => Iterable<{ segment: string }> } }).Segmenter("es", { granularity: "grapheme" }).segment(v)].map((x) => x.segment) : [v];
+  const last = seg[seg.length - 1];
+  return last && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(last) ? last : null;
+}
+
+function ProfileSetup({ initial, onSave, onCancel, userId }: { initial: Profile; onSave: (p: Profile) => void; onCancel: (() => void) | null; userId: string }) {
   const [name, setName] = useState(initial.name);
   const [avatar, setAvatar] = useState(initial.avatar);
   const [shake, setShake] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [custom, setCustom] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const pickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError("");
+    setUploading(true);
+    try {
+      const blob = await squareJpeg(file);
+      const path = `${userId}/${crypto.randomUUID()}.jpg`;
+      const { error } = await supabase.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (error) throw error;
+      setAvatar(supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl);
+      play("add");
+    } catch {
+      setPhotoError("No pudimos subir la foto. Prueba con otra o revisa tu conexión.");
+      play("error");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const emojiBtn = (a: string) => (
+    <button
+      className="ala-press"
+      aria-label={`Ícono ${a}`}
+      aria-pressed={a === avatar}
+      onClick={() => {
+        play("tap");
+        setAvatar(a);
+      }}
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: 14,
+        fontSize: 24,
+        border: a === avatar ? `2px solid ${C.green}` : `1px solid ${C.border}`,
+        background: a === avatar ? C.greenSoft : C.inputBg,
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+      key={a}
+    >
+      {a}
+    </button>
+  );
+
   return (
     <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: C.bg }}>
-      <div className={`ala-pop${shake ? " ala-shake" : ""}`} style={{ background: C.card, borderRadius: 24, padding: 26, width: "100%", maxWidth: 400, boxShadow: "0 24px 80px rgba(16,24,40,0.12)", border: `1px solid ${C.border}` }}>
-        <Logo size={48} />
-        <h1 style={{ fontSize: 24, fontWeight: 800, color: C.text, margin: "16px 0 4px", letterSpacing: -0.5 }}>¿Cómo te llamas?</h1>
-        <div style={{ fontSize: 14, color: C.textMuted, marginBottom: 18 }}>Así tu familia sabrá quién agregó o compró cada cosa.</div>
+      <div className={`ala-pop${shake ? " ala-shake" : ""}`} style={{ background: C.card, borderRadius: 24, padding: 22, width: "100%", maxWidth: 420, boxShadow: "0 24px 80px rgba(16,24,40,0.12)", border: `1px solid ${C.border}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div className="ala-avatar-preview">
+            <Avatar value={avatar} size={76} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1 style={{ fontSize: 22, fontWeight: 800, color: C.text, margin: "0 0 2px", letterSpacing: -0.5 }}>Tu perfil</h1>
+            <div style={{ fontSize: 13, color: C.textMuted }}>Así tu familia sabrá quién agregó o compró cada cosa.</div>
+          </div>
+        </div>
         <input
           className="ala-input"
           placeholder="Tu nombre"
@@ -424,34 +522,40 @@ function ProfileSetup({ initial, onSave, onCancel }: { initial: Profile; onSave:
           value={name}
           maxLength={40}
           onChange={(e) => setName(e.target.value)}
-          style={{ width: "100%", fontSize: 16, marginBottom: 14 }}
+          style={{ width: "100%", fontSize: 16, margin: "16px 0 14px" }}
         />
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Elige un ícono</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 22 }}>
-          {AVATARS.map((a) => (
-            <button
-              className="ala-press"
-              aria-label={`Ícono ${a}`}
-              aria-pressed={a === avatar}
-              onClick={() => {
-                play("tap");
-                setAvatar(a);
-              }}
-              style={{
-                width: 46,
-                height: 46,
-                borderRadius: 14,
-                fontSize: 22,
-                border: a === avatar ? `2px solid ${C.green}` : `1px solid ${C.border}`,
-                background: a === avatar ? C.greenSoft : C.inputBg,
-                cursor: "pointer",
-              }}
-              key={a}
-            >
-              {a}
-            </button>
+
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void pickPhoto(e.target.files?.[0])} />
+        <button className="ala-press ala-photo-btn" disabled={uploading} onClick={() => fileRef.current?.click()}>
+          {uploading ? "Subiendo foto…" : isPhoto(avatar) ? "📷 Cambiar foto" : "📷 Usar una foto de mi galería"}
+        </button>
+        {photoError && <div style={{ fontSize: 12.5, color: C.red, marginTop: 6 }}>{photoError}</div>}
+
+        <div style={{ fontSize: 13, fontWeight: 700, margin: "14px 0 6px" }}>O elige un emoji</div>
+        <div style={{ maxHeight: 210, overflowY: "auto", paddingRight: 2 }}>
+          {EMOJI_GROUPS.map((g) => (
+            <div key={g.label} style={{ marginBottom: 8 }}>
+              <div style={{ fontSize: 11, color: C.textMuted, fontWeight: 700, margin: "2px 0 4px" }}>{g.label}</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{g.items.map(emojiBtn)}</div>
+            </div>
           ))}
         </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
+          <input
+            className="ala-input"
+            placeholder="O escribe cualquier emoji 😊"
+            aria-label="Escribe cualquier emoji del teclado"
+            value={custom}
+            onChange={(e) => {
+              setCustom(e.target.value);
+              const em = singleEmoji(e.target.value);
+              if (em) setAvatar(em);
+            }}
+            style={{ flex: 1, minWidth: 0, fontSize: 16 }}
+          />
+        </div>
+        <div style={{ fontSize: 11.5, color: C.textMuted, margin: "4px 0 18px" }}>Toca el campo y abre el teclado de emojis de tu teléfono (🌐 o 😊).</div>
+
         <div style={{ display: "flex", gap: 8 }}>
           {onCancel && (
             <button onClick={onCancel} className="ala-btn-secondary" style={{ flex: 1 }}>
@@ -461,6 +565,7 @@ function ProfileSetup({ initial, onSave, onCancel }: { initial: Profile; onSave:
           <button
             className="ala-press ala-btn-primary"
             style={{ flex: 2 }}
+            disabled={uploading}
             onClick={() => {
               if (!name.trim()) {
                 play("error");

@@ -1320,3 +1320,27 @@ a {
 @media (prefers-reduced-motion: reduce) {
   .ala-tour-body { animation: none; }
 }
+
+/* ---------------------------------------------------------------- Foto de perfil */
+.ala-avatar-preview {
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--c-greenSoft);
+  box-shadow: 0 0 0 3px var(--c-card), 0 0 0 5px var(--c-green);
+  overflow: hidden;
+}
+.ala-photo-btn {
+  width: 100%;
+  border: 1.5px dashed var(--c-green);
+  background: var(--c-greenSoft);
+  color: var(--c-green);
+  border-radius: 14px;
+  padding: 12px 0;
+  font-weight: 800;
+  font-size: 14.5px;
+  cursor: pointer;
+}

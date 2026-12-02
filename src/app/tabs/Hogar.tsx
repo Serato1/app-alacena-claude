@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Avatar } from "../../components/Avatar";
 import { C, PET_KINDS, grams, money, timeAgo, type AlacenaData } from "../../lib/alacena";
 import type { Actions } from "../../lib/useAlacena";
 import { play, vibrate } from "../../lib/sound";
@@ -300,7 +301,7 @@ export function Actividad({ data }: { data: AlacenaData }) {
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 14 }}>
               <span style={{ fontWeight: 700 }}>
-                {a.avatar} {a.who}
+                <Avatar value={a.avatar} size={18} /> {a.who}
               </span>{" "}
               {a.text}
             </div>
