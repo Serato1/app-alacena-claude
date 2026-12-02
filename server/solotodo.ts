@@ -12,17 +12,23 @@ async function getJson<T>(path: string, timeoutMs = 9000): Promise<T> {
 }
 
 // --------------------------------------------------- Tiendas (id → nombre), caché de 1 día
-let storeNames: { at: number; map: Map<number, string> } | null = null;
-async function stores(): Promise<Map<number, string>> {
-  if (storeNames && Date.now() - storeNames.at < DAY) return storeNames.map;
-  const list = await getJson<Array<{ id: number; name: string }>>("/stores/?country=1");
-  storeNames = { at: Date.now(), map: new Map(list.map((s) => [s.id, s.name])) };
-  return storeNames.map;
+let storeNames: { at: number; map: Map<number, string>; chile: Set<number> } | null = null;
+async function storeInfo(): Promise<{ map: Map<number, string>; chile: Set<number> }> {
+  if (storeNames && Date.now() - storeNames.at < DAY) return storeNames;
+  const list = await getJson<Array<{ id: number; name: string; country?: string | number }>>("/stores/");
+  const isChile = (c: unknown) => c === 1 || (typeof c === "string" && /\/countries\/1\/?$/.test(c));
+  storeNames = { at: Date.now(), map: new Map(list.map((s) => [s.id, s.name])), chile: new Set(list.filter((s) => isChile(s.country)).map((s) => s.id)) };
+  return storeNames;
 }
 
 // --------------------------------------------------- Historial de un producto
 type Registry = { timestamp: string; is_available: boolean; offer_price: string; normal_price: string };
-type HistoryEntry = { entity: { store: number; external_url: string; is_visible?: boolean; condition?: string }; pricing_history: Registry[] };
+type HistoryEntry = {
+  entity: { store: number; external_url: string; is_visible?: boolean; condition?: string; currency?: number; currency_id?: number };
+  pricing_history: Registry[];
+};
+/** Peso chileno en SoloTodo (currency 1). Hay tiendas de otros países (Perú, Panamá...) con otra moneda. */
+const CLP = 1;
 
 export type SoloTodoHistory = {
   productId: number;
@@ -41,15 +47,19 @@ export async function productHistory(productId: number, days = 30): Promise<Solo
   const hit = historyCache.get(key);
   if (hit && Date.now() - hit.at < 60 * 60 * 1000) return hit.h;
   const after = new Date(Date.now() - days * DAY).toISOString();
-  const [entries, names] = await Promise.all([
+  const [entries, info] = await Promise.all([
     getJson<HistoryEntry[]>(`/products/${productId}/pricing_history/?timestamp_after=${encodeURIComponent(after)}&exclude_unavailable=1`, 12_000),
-    stores().catch(() => new Map<number, string>()),
+    storeInfo().catch(() => ({ map: new Map<number, string>(), chile: new Set<number>() })),
   ]);
+  const names = info.map;
+  const chile = info.chile;
   const byDay = new Map<string, number>();
   let current: SoloTodoHistory["current"] = null;
   let storesCount = 0;
   for (const e of entries) {
     if (e.entity.condition && !e.entity.condition.includes("NewCondition")) continue; // solo productos nuevos
+    if ((e.entity.currency ?? e.entity.currency_id) !== CLP) continue; // solo tiendas chilenas, en pesos
+    if (chile.size && !chile.has(e.entity.store)) continue;
     const regs = e.pricing_history.filter((r) => r.is_available && Number(r.offer_price) > 0);
     if (!regs.length) continue;
     for (const r of regs) {
@@ -150,6 +160,7 @@ export async function categoryDeals(categoryId: number): Promise<SoloTodoDeal[]>
     const pct = Math.round((1 - h.current.price / h.avg30) * 100);
     const atMin = h.current.price <= h.min30 * 1.005;
     if (pct < 4 && !atMin) return; // sin rebaja real
+    if (pct > 70) return; // descuento imposible: casi siempre un error de la tienda o de los datos
     deals.push({ ...p, categoryId, price: h.current.price, normal: h.current.normal, store: h.current.store, url: h.current.url, avg30: Math.round(h.avg30), min30: h.min30, pct: Math.max(pct, 0), atMin });
   });
   dealCache.set(categoryId, { at: Date.now(), deals });
