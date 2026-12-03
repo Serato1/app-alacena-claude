@@ -1,0 +1,102 @@
+import { json, readJson } from "../server/stores.js";
+import { rateLimited } from "../server/auth.js";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "../server/config.js";
+import { readBankEmails, readBankPdf, toMove, type BankEmail, type BankItem } from "../server/bank.js";
+
+// POST /api/movimientos-correo   cabecera x-kasa-key: llave personal de "Mi plata"
+// { emails: [{ id, from, subject, date, body }], pdfs?: [{ id, name, data(base64) }] } -> { added, read }
+// Los PDF (cartolas y comprobantes adjuntos) solo se leen si el usuario lo autorizó al activar la conexión.
+// Lo llama el script que el usuario instala en SU Gmail para enviar los avisos de compra de su banco.
+// No usa sesión de la app: la llave personal identifica al usuario (se guarda solo su huella en la base de datos).
+
+async function rpc<T>(fn: string, body: unknown): Promise<T> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw Object.assign(new Error(`${fn} ${res.status}`), { status: res.status });
+  return (await res.json()) as T;
+}
+
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+
+export async function POST(req: Request): Promise<Response> {
+  const key = req.headers.get("x-kasa-key") ?? "";
+  if (!/^kasa_[0-9a-f]{48}$/.test(key)) return json({ error: "llave inválida" }, 401);
+  const fp = key.slice(-12);
+  if (rateLimited(`correo:${fp}`, 12, 600)) return json({ error: "limite" }, 429);
+
+  const body = await readJson<{ emails?: unknown; pdfs?: unknown }>(req, 4_500_000);
+  const emails: BankEmail[] = (Array.isArray(body?.emails) ? body!.emails : [])
+    .slice(0, 15)
+    .map((e) => e as Record<string, unknown>)
+    .map((e) => ({ id: str(e.id, 80), from: str(e.from, 160), subject: str(e.subject, 200), date: str(e.date, 40), body: str(e.body, 4000) }))
+    .filter((e) => e.id);
+  const pdfs = (Array.isArray(body?.pdfs) ? body!.pdfs : [])
+    .slice(0, 3)
+    .map((p) => p as Record<string, unknown>)
+    .map((p) => ({ id: str(p.id, 80), name: str(p.name, 120), data: typeof p.data === "string" && /^[A-Za-z0-9+/=]+$/.test(p.data) && p.data.length < 4_000_000 ? p.data : "" }))
+    .filter((p) => p.id && p.data);
+  if (!emails.length && !pdfs.length) return json({ added: 0, read: 0 });
+
+  let ctx: { read_pdfs?: boolean; buckets: string[]; accounts: Array<{ name: string; bank: string | null; last4: string | null }>; known: string[] };
+  try {
+    ctx = await rpc("personal_ingest_context", { p_key: key });
+  } catch (e) {
+    return json({ error: (e as { status?: number }).status === 400 ? "llave inválida" : "no disponible" }, (e as { status?: number }).status === 400 ? 401 : 503);
+  }
+  const known = new Set(ctx.known ?? []);
+  const fresh = emails.filter((e) => !known.has(`gmail:${e.id}`));
+  const toRow = (it: BankItem, externalId: string, fallbackDate: string, source: "correo" | "cartola") => {
+    const mv = toMove(it.type);
+    if (!mv || !(it.amount > 0)) return null;
+    const who = (it.counterpart ?? "").trim();
+    const note = mv.transfer ? (mv.kind === "ingreso" ? `Transferencia de ${who || "alguien"}` : `Transferencia a ${who || "alguien"}`) : it.merchant;
+    const when = Date.parse(it.date.length <= 10 && it.date ? `${it.date}T12:00:00` : it.date) || Date.parse(fallbackDate) || Date.now();
+    return {
+      external_id: externalId,
+      kind: mv.kind,
+      transfer: mv.transfer,
+      source,
+      amount: Math.round(it.amount * 100) / 100,
+      merchant: (mv.transfer ? who : it.merchant).slice(0, 80),
+      note: note.slice(0, 120),
+      bucket: mv.kind === "gasto" ? (mv.transfer ? "Otros" : it.bucket) : "",
+      last4: /^\d{4}$/.test(it.last4) ? it.last4 : "",
+      bank: it.bank.slice(0, 40),
+      at: new Date(when).toISOString(),
+    };
+  };
+  const rows: Array<NonNullable<ReturnType<typeof toRow>>> = [];
+
+  if (fresh.length) {
+    const items = await readBankEmails(fresh, ctx.buckets ?? [], ctx.accounts ?? []);
+    const byId = new Map(fresh.map((e) => [e.id, e]));
+    for (const it of items) {
+      const e = byId.get(it.ref);
+      if (!e) continue;
+      const r = toRow(it, `gmail:${it.ref}`, e.date, "correo");
+      if (r) rows.push(r);
+    }
+  }
+  // Cartolas y comprobantes en PDF: solo con autorización expresa.
+  if (pdfs.length && ctx.read_pdfs) {
+    for (const p of pdfs) {
+      if (known.has(`pdf:${p.id}:1`)) continue;
+      const items = await readBankPdf(p.data, ctx.buckets ?? [], ctx.accounts ?? []);
+      items.slice(0, 100).forEach((it, i) => {
+        const r = toRow(it, `pdf:${p.id}:${i + 1}`, "", "cartola");
+        if (r) rows.push(r);
+      });
+    }
+  }
+  if (!rows.length) return json({ added: 0, read: emails.length });
+  try {
+    const added = await rpc<number>("personal_ingest", { p_key: key, p_rows: rows.slice(0, 120) });
+    return json({ added, read: emails.length });
+  } catch {
+    return json({ error: "no se pudo guardar" }, 503);
+  }
+}

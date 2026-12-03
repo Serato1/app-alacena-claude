@@ -80,6 +80,13 @@ export function Privacidad() {
               borrarlo en Más → Lo que Kasa recuerda. Los mensajes y fotos que envías al asistente se procesan con Google Gemini para responderte.
             </>,
             <>
+              <b>Mi plata (privado).</b> Tu sueldo, tus cuentas y tus gastos personales solo los ves tú: ni siquiera los demás integrantes de
+              tu hogar pueden leerlos. Si <b>tú decides activar</b> los movimientos automáticos, un programa en tu propio Gmail envía a Kasa
+              solo los correos de bancos y billeteras (avisos de compra, transferencias y, si lo eliges, cartolas en PDF); se guardan el monto,
+              la fecha, el comercio o persona y la tarjeta, no el texto del correo. Kasa nunca pide la clave de tu banco. Puedes desactivarlo
+              cuando quieras y deja de funcionar al instante.
+            </>,
+            <>
               <b>Copias de seguridad.</b> Una vez por semana se guarda una copia privada de los datos de los hogares (se conservan 8 semanas) para
               poder recuperarlos ante un problema.
             </>,
@@ -110,7 +117,7 @@ export function Privacidad() {
               <b>Supabase</b> — guarda la base de datos y gestiona el inicio de sesión.
             </>,
             <>
-              <b>Vercel</b> — aloja la aplicación y recibe los datos técnicos habituales de cualquier visita a un sitio web (dirección IP,
+              <b>Netlify</b> — aloja la aplicación y recibe los datos técnicos habituales de cualquier visita a un sitio web (dirección IP,
               navegador).
             </>,
             <>
@@ -125,6 +132,10 @@ export function Privacidad() {
             <>
               <b>Asistente con IA (Google Gemini)</b> — si está activado, lo que le escribes o dictas al asistente y un resumen de los productos y
               recordatorios de tu hogar se envían a Google para generar la respuesta. No se envía tu correo ni tu nombre.
+            </>,
+            <>
+              <b>Lectura de movimientos bancarios (Google Gemini)</b> — solo si activas los movimientos automáticos o subes una cartola: el
+              texto de esos correos o la cartola se envía a Google para extraer los movimientos. No se guarda el documento.
             </>,
             <>
               <b>Open Food Facts</b> — si escaneas un código de barras, ese código se consulta en esta base de datos abierta para obtener el

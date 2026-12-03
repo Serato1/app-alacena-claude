@@ -12,8 +12,26 @@ export type PersonalMonth = { month: string; income: number | null; house: numbe
 export type PersonalFixed = { id: string; name: string; amount: number };
 export type PersonalGoal = { id: string; name: string; emoji: string; target: number | null };
 export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
-export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number };
-export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; fixed: PersonalFixed[]; goals: PersonalGoal[]; moves: PersonalMove[] };
+export type AccountKind = "debito" | "credito" | "digital" | "efectivo";
+export type AccountPurpose = "personal" | "casa" | "ahorro" | "entretenimiento" | "mascotas" | "otro";
+export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null };
+export type IngestStatus = { connected: boolean; lastUsedAt: number | null; uses: number; readPdfs?: boolean; consentedAt?: number | null };
+export const PURPOSES: Array<{ key: AccountPurpose; label: string; emoji: string }> = [
+  { key: "personal", label: "Personal", emoji: "👤" },
+  { key: "casa", label: "Gastos de la casa", emoji: "🏠" },
+  { key: "ahorro", label: "Ahorro", emoji: "🐷" },
+  { key: "entretenimiento", label: "Entretenimiento", emoji: "🎬" },
+  { key: "mascotas", label: "Mascotas", emoji: "🐾" },
+  { key: "otro", label: "Otro", emoji: "💳" },
+];
+export const KINDS: Array<{ key: AccountKind; label: string }> = [
+  { key: "debito", label: "Débito / cuenta" },
+  { key: "credito", label: "Crédito" },
+  { key: "digital", label: "Billetera digital" },
+  { key: "efectivo", label: "Efectivo" },
+];
+export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number; accountId?: string | null; source?: "manual" | "correo" | "cartola"; merchant?: string | null; isTransfer?: boolean };
+export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; accounts?: PersonalAccount[]; ingest?: IngestStatus; fixed: PersonalFixed[]; goals: PersonalGoal[]; moves: PersonalMove[] };
 
 export const DEFAULT_BUCKETS: Bucket[] = [
   { name: "Comida y salidas", emoji: "🍔" },
@@ -98,7 +116,11 @@ export type MonthSummary = {
   daysLeft: number;
   perDay: number;
   byBucket: Map<string, number>;
+  /** Movimientos personales del mes (sin los de cuentas de la casa). */
   moves: PersonalMove[];
+  /** Todos los movimientos del mes, incluidos los de cuentas de la casa. */
+  allMoves: PersonalMove[];
+  casaSpent: number;
 };
 
 export function monthSummary(d: PersonalData, offset = 0, now = new Date()): MonthSummary {
@@ -106,7 +128,12 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const start = s.getTime();
   const end = new Date(s.getFullYear(), s.getMonth() + 1, 1).getTime();
   const isCurrent = offset === 0;
-  const moves = d.moves.filter((m) => m.at >= start && m.at < end).sort((a, b) => b.at - a.at);
+  const allMoves = d.moves.filter((m) => m.at >= start && m.at < end).sort((a, b) => b.at - a.at);
+  // Lo pagado con cuentas de la casa no sale de la plata personal.
+  const casaIds = new Set((d.accounts ?? []).filter((a) => a.purpose === "casa").map((a) => a.id));
+  const isCasa = (m: PersonalMove) => !!m.accountId && casaIds.has(m.accountId);
+  const moves = allMoves.filter((m) => !isCasa(m));
+  const casaSpent = allMoves.filter((m) => isCasa(m) && m.kind === "gasto").reduce((a, m) => a + m.amount, 0);
   const sum = (k: MoveKind) => moves.filter((m) => m.kind === k).reduce((a, m) => a + m.amount, 0);
   const info = monthFree(d, start);
   const free = info?.free ?? 0;
@@ -123,7 +150,7 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : 0;
   const byBucket = new Map<string, number>();
   for (const m of moves) if (m.kind === "gasto" && !m.fixedId) byBucket.set(m.bucket || "Otros", (byBucket.get(m.bucket || "Otros") ?? 0) + m.amount);
-  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves };
+  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
 }
 
 /** Lo ahorrado (de todos los meses) por meta; la clave "" es el ahorro sin meta. */
@@ -161,7 +188,7 @@ export function usePersonal(userId: string) {
   const load = useCallback(async () => {
     const since = new Date();
     since.setMonth(since.getMonth() - 13, 1);
-    const [b, f, g, m, all, mo] = await Promise.all([
+    const [b, f, g, m, all, mo, ac, ik] = await Promise.all([
       supabase.from("personal_budget").select("*").eq("user_id", userId).maybeSingle(),
       supabase.from("personal_fixed").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_goals").select("*").eq("user_id", userId).order("created_at"),
@@ -169,6 +196,8 @@ export function usePersonal(userId: string) {
       // Ahorros antiguos (para el total de cada meta).
       supabase.from("personal_moves").select("*").eq("user_id", userId).in("kind", ["ahorro", "retiro"]).lt("at", since.toISOString()).limit(2000),
       supabase.from("personal_months").select("*").eq("user_id", userId).gte("month", monthKey(since.getTime())),
+      supabase.from("personal_accounts").select("*").eq("user_id", userId).order("created_at"),
+      supabase.from("personal_ingest_keys").select("last_used_at,uses,read_pdfs,consented_at").eq("user_id", userId).maybeSingle(),
     ]);
     const err = b.error ?? f.error ?? g.error ?? m.error;
     if (err) {
@@ -186,6 +215,10 @@ export function usePersonal(userId: string) {
       fixedId: (x.fixed_id as string) ?? null,
       goalId: (x.goal_id as string) ?? null,
       at: new Date(String(x.at)).getTime(),
+      accountId: (x.account_id as string) ?? null,
+      source: ((x.source as string) ?? "manual") as PersonalMove["source"],
+      merchant: (x.merchant as string) ?? null,
+      isTransfer: !!x.is_transfer,
     });
     const next: PersonalData = {
       budget: row
@@ -199,6 +232,24 @@ export function usePersonal(userId: string) {
           }
         : null,
       months: ((mo.error ? [] : mo.data ?? []) as Record<string, unknown>[]).map((x) => ({ month: String(x.month), income: numOrNull(x.income), house: numOrNull(x.house), freeAmount: numOrNull(x.free_amount) })),
+      accounts: ((ac.error ? [] : ac.data ?? []) as Record<string, unknown>[]).map((x) => ({
+        id: String(x.id),
+        name: String(x.name),
+        bank: (x.bank as string) ?? null,
+        last4: (x.last4 as string) ?? null,
+        kind: x.kind as AccountKind,
+        purpose: x.purpose as AccountPurpose,
+        balance: numOrNull(x.balance),
+        monthly: numOrNull(x.monthly),
+      })),
+      ingest: ik.data
+        ? {
+            connected: true,
+            lastUsedAt: ik.data.last_used_at ? new Date(String(ik.data.last_used_at)).getTime() : null,
+            uses: num(ik.data.uses),
+            readPdfs: !!ik.data.read_pdfs,
+            consentedAt: ik.data.consented_at ? new Date(String(ik.data.consented_at)).getTime() : null,
+          } : { connected: false, lastUsedAt: null, uses: 0 },
       fixed: ((f.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), amount: num(x.amount) })),
       goals: ((g.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), emoji: String(x.emoji ?? "🎯"), target: numOrNull(x.target) })),
       moves: [...new Map([...((m.data ?? []) as Record<string, unknown>[]), ...((all.data ?? []) as Record<string, unknown>[])].map((x) => [String(x.id), x])).values()].map(toMove),
@@ -261,6 +312,58 @@ export function usePersonal(userId: string) {
       patch((d) => ({ ...d, months: (d.months ?? []).filter((x) => x.month !== month) }));
       return run(() => supabase.from("personal_months").delete().eq("user_id", userId).eq("month", month));
     },
+    saveAccount: async (a: Omit<PersonalAccount, "id"> & { id?: string }) => {
+      const row = { name: a.name.slice(0, 40), bank: a.bank?.slice(0, 40) || null, last4: a.last4 && /^\d{4}$/.test(a.last4) ? a.last4 : null, kind: a.kind, purpose: a.purpose, balance: a.balance, monthly: a.monthly };
+      if (a.id) {
+        patch((d) => ({ ...d, accounts: (d.accounts ?? []).map((x) => (x.id === a.id ? { ...x, ...row } : x)) }));
+        await run(() => supabase.from("personal_accounts").update(row).eq("id", a.id!));
+      } else {
+        patch((d) => ({ ...d, accounts: [...(d.accounts ?? []), { id: tmp(), ...row }] }));
+        const ok = await run(() => supabase.from("personal_accounts").insert(row));
+        if (ok) await load();
+      }
+    },
+    removeAccount: async (id: string) => {
+      patch((d) => ({ ...d, accounts: (d.accounts ?? []).filter((x) => x.id !== id), moves: d.moves.map((m) => (m.accountId === id ? { ...m, accountId: null } : m)) }));
+      await run(() => supabase.from("personal_accounts").delete().eq("id", id));
+    },
+    /** Crea la llave personal para el script del correo (se muestra una sola vez). */
+    newIngestKey: async (readPdfs: boolean): Promise<string | null> => {
+      // Solo con la autorización expresa del usuario (la base de datos la exige).
+      const { data: k, error: e } = await supabase.rpc("personal_ingest_key_new", { p_consent: true, p_read_pdfs: readPdfs });
+      if (e || typeof k !== "string") {
+        setError("No se pudo crear la conexión. Intenta de nuevo.");
+        return null;
+      }
+      patch((d) => ({ ...d, ingest: { connected: true, lastUsedAt: null, uses: 0, readPdfs, consentedAt: Date.now() } }));
+      return k;
+    },
+    revokeIngestKey: async () => {
+      patch((d) => ({ ...d, ingest: { connected: false, lastUsedAt: null, uses: 0 } }));
+      await run(() => supabase.from("personal_ingest_keys").delete().eq("user_id", userId));
+    },
+    /** Guarda varios movimientos (cartola). Los repetidos (mismo external_id) se ignoran. */
+    importMoves: async (rows: Array<{ kind: MoveKind; amount: number; note: string; bucket: string | null; accountId: string | null; merchant: string; externalId: string; at: number; transfer?: boolean }>) => {
+      const ok = await run(() =>
+        supabase.from("personal_moves").upsert(
+          rows.map((r) => ({
+            kind: r.kind,
+            amount: r.amount,
+            note: r.note.slice(0, 120) || null,
+            bucket: r.bucket,
+            account_id: r.accountId,
+            merchant: r.merchant.slice(0, 80) || null,
+            external_id: r.externalId,
+            source: "cartola",
+            is_transfer: !!r.transfer,
+            at: new Date(r.at).toISOString(),
+          })),
+          { onConflict: "user_id,external_id", ignoreDuplicates: true },
+        ),
+      );
+      if (ok) await load();
+      return ok;
+    },
     addFixed: async (name: string, amount: number) => {
       const id = tmp();
       patch((d) => ({ ...d, fixed: [...d.fixed, { id, name, amount }] }));
@@ -291,6 +394,7 @@ export function usePersonal(userId: string) {
           bucket: m.bucket,
           fixed_id: m.fixedId,
           goal_id: m.goalId,
+          account_id: m.accountId ?? null,
           at: new Date(at).toISOString(),
         }),
       );

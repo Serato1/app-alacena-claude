@@ -7,7 +7,7 @@ const skipUntil = new Map<string, number>();
 
 export const geminiAvailable = () => Boolean(process.env.GEMINI_API_KEY);
 
-export async function geminiJSON<T>(parts: Array<Record<string, unknown>>, schema: object, opts: { smart?: boolean; budgetMs?: number; temperature?: number } = {}): Promise<T> {
+export async function geminiJSON<T>(parts: Array<Record<string, unknown>>, schema: object, opts: { smart?: boolean; budgetMs?: number; temperature?: number; attemptMs?: number } = {}): Promise<T> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw Object.assign(new Error("sin_ia"), { code: "sin_ia" });
   const models = [...(opts.smart ? SMART : []), ...FAST, FAST[0]]; // el último reintenta el rápido
@@ -25,7 +25,7 @@ export async function geminiJSON<T>(parts: Array<Record<string, unknown>>, schem
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
-        signal: AbortSignal.timeout(Math.min(smart ? 8000 : 12_000, remaining)),
+        signal: AbortSignal.timeout(Math.min(opts.attemptMs ?? (smart ? 8000 : 12_000), remaining)),
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
           contents: [{ role: "user", parts }],
