@@ -473,7 +473,7 @@ function InviteShare({ code, household, email }: { code: string; household: stri
 export function clearLocalHouseholdData() {
   try {
     for (const k of Object.keys(localStorage)) {
-      if (k.startsWith("kasa-datos:") || k.startsWith("kasa-chat:") || k.startsWith("alacena-carro:")) localStorage.removeItem(k);
+      if (k.startsWith("kasa-datos:") || k.startsWith("kasa-chat:") || k.startsWith("kasa-mi-plata:") || k.startsWith("alacena-carro:")) localStorage.removeItem(k);
     }
   } catch {
     /* sin almacenamiento */

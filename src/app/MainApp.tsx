@@ -22,6 +22,7 @@ const Actividad = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Ac
 const Assistant = lazy(() => import("./Assistant").then((m) => ({ default: m.Assistant })));
 const Gastos = lazy(() => import("./Extras").then((m) => ({ default: m.Gastos })));
 const Ofertas = lazy(() => import("./Ofertas").then((m) => ({ default: m.Ofertas })));
+const MiPlata = lazy(() => import("./MiPlata").then((m) => ({ default: m.MiPlata })));
 const Seguimiento = lazy(() => import("./Seguimiento").then((m) => ({ default: m.Seguimiento })));
 
 function Loading() {
@@ -39,7 +40,7 @@ import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -242,6 +243,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <Actividad data={data} />
       </Page>
     );
+  else if (more === "miplata")
+    content = (
+      <Page title="Mi plata" subtitle="Tu cuenta personal: lo que te queda, tus gastos y tus ahorros." onBack={() => setMore(null)}>
+        <MiPlata userId={session.user.id} />
+      </Page>
+    );
   else if (more === "gastos")
     content = (
       <Page title="Gastos" subtitle="Cuánto gastan, en qué, y cuánto pueden ahorrar." onBack={() => setMore(null)}>
@@ -278,6 +285,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={`${active ? `Hogar: ${active.name} · ` : ""}${country.flag} ${country.name}`}>
         <MenuGroup>
+          <MenuItem icon="👛" title="Mi plata" desc="🔒 Solo tú la ves: lo que te queda, gastos y ahorros" onClick={() => setMore("miplata")} />
           <MenuItem
             icon="📈"
             title="Seguimiento de precios"

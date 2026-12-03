@@ -1,0 +1,691 @@
+// "Mi plata": la cuenta personal de cada usuario. Privada: solo la ve su dueño.
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { C, money } from "../lib/alacena";
+import {
+  DEFAULT_BUCKETS,
+  freeOf,
+  monthSummary,
+  savingsByGoal,
+  usePersonal,
+  type Bucket,
+  type MoveKind,
+  type PersonalActions,
+  type PersonalData,
+  type PersonalGoal,
+  type PersonalMove,
+} from "../lib/personal";
+import { vibrate } from "../lib/sound";
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const card: CSSProperties = { background: C.card, border: `1px solid ${C.border}`, borderRadius: 18, padding: 16, marginBottom: 12 };
+const label: CSSProperties = { fontSize: 12, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted };
+const GOAL_EMOJIS = ["🐷", "✈️", "🏠", "🚗", "💻", "🎓", "💍", "🎁", "🛟", "🎯"];
+
+/** "200.000", "200000", "12,5" → número. */
+export function parseAmount(s: string): number {
+  const t = s.replace(/[^\d.,]/g, "");
+  if (!t) return 0;
+  // Con coma decimal (12,5) o puntos de miles (200.000).
+  const n = /,\d{1,2}$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", ".");
+  return Number(n) || 0;
+}
+
+function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="ala-card" style={card}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+        <div style={label}>{title}</div>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="ala-sheet-backdrop" onClick={onClose}>
+      <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title} style={{ padding: "16px 16px 20px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div style={{ fontWeight: 800, fontSize: 18 }}>{title}</div>
+          <button className="ala-icon-btn" onClick={onClose} aria-label="Cerrar">
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function AmountInput({ value, onChange, placeholder = "$0", autoFocus, big }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; big?: boolean }) {
+  return (
+    <input
+      className="ala-input"
+      inputMode="decimal"
+      autoFocus={autoFocus}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      style={{ width: "100%", boxSizing: "border-box", ...(big ? { fontSize: 28, fontWeight: 900, textAlign: "center", padding: "14px 12px" } : {}) }}
+    />
+  );
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        border: `1.5px solid ${on ? C.green : C.border}`,
+        background: on ? C.greenSoft : C.card,
+        color: C.text,
+        borderRadius: 999,
+        padding: "7px 12px",
+        fontSize: 13,
+        fontWeight: 700,
+        cursor: "pointer",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ------------------------------------------------------------ Configuración de lo libre del mes
+function BudgetForm({ data, actions, onDone, first }: { data: PersonalData; actions: PersonalActions; onDone: () => void; first?: boolean }) {
+  const b = data.budget;
+  const [free, setFree] = useState(b?.freeAmount != null ? String(b.freeAmount) : "");
+  const [income, setIncome] = useState(b?.income != null ? String(b.income) : "");
+  const [house, setHouse] = useState(b?.house != null ? String(b.house) : "");
+  const [calc, setCalc] = useState(b?.freeAmount == null && b?.income != null);
+  const computed = Math.max(0, parseAmount(income) - parseAmount(house));
+  const value = calc ? computed : parseAmount(free);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!(value > 0)) return;
+        void actions.saveBudget({
+          income: calc ? parseAmount(income) : null,
+          house: calc ? parseAmount(house) : null,
+          freeAmount: calc ? null : value,
+          buckets: b?.buckets?.length ? b.buckets : DEFAULT_BUCKETS,
+        });
+        onDone();
+      }}
+    >
+      <div style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 12 }}>
+        {first ? "Empecemos: " : ""}¿Cuánto te queda <b>libre al mes</b> después de aportar a la casa?
+      </div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+        <Chip on={!calc} onClick={() => setCalc(false)}>
+          Lo sé
+        </Chip>
+        <Chip on={calc} onClick={() => setCalc(true)}>
+          Calcularlo
+        </Chip>
+      </div>
+      {!calc ? (
+        <AmountInput value={free} onChange={setFree} placeholder="Ej: 200.000" autoFocus big />
+      ) : (
+        <div style={{ display: "grid", gap: 8 }}>
+          <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
+            Lo que ganas al mes
+            <AmountInput value={income} onChange={setIncome} placeholder="Ej: 800.000" autoFocus />
+          </label>
+          <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
+            Lo que aportas a la casa
+            <AmountInput value={house} onChange={setHouse} placeholder="Ej: 600.000" />
+          </label>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>
+            Te quedan libres: <span style={{ fontWeight: 900 }}>{money(computed)}</span>
+          </div>
+        </div>
+      )}
+      <div style={{ fontSize: 12, color: C.textMuted, margin: "10px 0 14px", lineHeight: 1.4 }}>🔒 Solo tú ves esta sección. Nadie más del hogar puede verla.</div>
+      <button className="ala-btn-primary ala-press" type="submit" disabled={!(value > 0)} style={{ width: "100%", padding: "13px" }}>
+        {first ? "Empezar" : "Guardar"}
+      </button>
+    </form>
+  );
+}
+
+// ------------------------------------------------------------ Agregar gasto / ingreso / ahorro
+function MoveSheet({ kind, data, actions, goalId, onClose }: { kind: MoveKind; data: PersonalData; actions: PersonalActions; goalId?: string | null; onClose: () => void }) {
+  const buckets = data.budget?.buckets?.length ? data.budget.buckets : DEFAULT_BUCKETS;
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [bucket, setBucket] = useState<string>(buckets[0]?.name ?? "Otros");
+  const [goal, setGoal] = useState<string | null>(goalId !== undefined ? goalId : (data.goals[0]?.id ?? null));
+  const title = kind === "gasto" ? "Anotar un gasto" : kind === "ingreso" ? "Entró plata extra" : kind === "ahorro" ? "Guardar en ahorro" : "Sacar del ahorro";
+  const n = parseAmount(amount);
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!(n > 0)) return;
+          vibrate(10);
+          void actions.addMove({ kind, amount: n, note: note.trim(), bucket: kind === "gasto" ? bucket : null, fixedId: null, goalId: kind === "ahorro" || kind === "retiro" ? goal : null });
+          onClose();
+        }}
+      >
+        <AmountInput value={amount} onChange={setAmount} autoFocus big />
+        <input
+          className="ala-input"
+          placeholder={kind === "gasto" ? "¿En qué? (opcional)" : kind === "ingreso" ? "¿De dónde? (opcional)" : "Nota (opcional)"}
+          value={note}
+          maxLength={120}
+          onChange={(e) => setNote(e.target.value)}
+          style={{ width: "100%", boxSizing: "border-box", marginTop: 8 }}
+        />
+        {kind === "gasto" && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+            {buckets.map((b) => (
+              <Chip key={b.name} on={bucket === b.name} onClick={() => setBucket(b.name)}>
+                {b.emoji} {b.name}
+              </Chip>
+            ))}
+          </div>
+        )}
+        {(kind === "ahorro" || kind === "retiro") && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+            {data.goals.map((g) => (
+              <Chip key={g.id} on={goal === g.id} onClick={() => setGoal(g.id)}>
+                {g.emoji} {g.name}
+              </Chip>
+            ))}
+            <Chip on={goal === null} onClick={() => setGoal(null)}>
+              🐷 Ahorro general
+            </Chip>
+          </div>
+        )}
+        <button className="ala-btn-primary ala-press" type="submit" disabled={!(n > 0)} style={{ width: "100%", padding: "13px", marginTop: 16 }}>
+          Guardar {n > 0 ? money(n) : ""}
+        </button>
+      </form>
+    </Sheet>
+  );
+}
+
+// ------------------------------------------------------------ Categorías con tope
+function BucketsSheet({ data, actions, onClose }: { data: PersonalData; actions: PersonalActions; onClose: () => void }) {
+  const [list, setList] = useState<Array<Bucket & { text: string }>>(() =>
+    (data.budget?.buckets?.length ? data.budget.buckets : DEFAULT_BUCKETS).map((b) => ({ ...b, text: b.limit ? String(b.limit) : "" })),
+  );
+  const [newName, setNewName] = useState("");
+  return (
+    <Sheet title="Categorías y topes" onClose={onClose}>
+      <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 10, lineHeight: 1.4 }}>Ponle un tope al mes a cada categoría (opcional) y te avisamos cuando te acerques.</div>
+      {list.map((b, i) => (
+        <div key={b.name} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          <span style={{ fontSize: 20 }}>{b.emoji}</span>
+          <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{b.name}</span>
+          <input
+            className="ala-input"
+            inputMode="decimal"
+            placeholder="Sin tope"
+            value={b.text}
+            onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
+            style={{ width: 110 }}
+            aria-label={`Tope de ${b.name}`}
+          />
+          <button type="button" className="ala-icon-btn" aria-label={`Quitar ${b.name}`} onClick={() => setList(list.filter((_, j) => j !== i))}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const name = newName.trim().slice(0, 30);
+          if (!name || list.some((b) => b.name.toLowerCase() === name.toLowerCase())) return;
+          setList([...list, { name, emoji: "🏷️", text: "" }]);
+          setNewName("");
+        }}
+        style={{ display: "flex", gap: 6, marginTop: 4 }}
+      >
+        <input className="ala-input" placeholder="Nueva categoría" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ flex: 1 }} />
+        <button className="ala-btn-secondary" type="submit" style={{ padding: "0 14px" }}>
+          Agregar
+        </button>
+      </form>
+      <button
+        className="ala-btn-primary ala-press"
+        onClick={() => {
+          const buckets = list.slice(0, 20).map(({ name, emoji, text }) => ({ name, emoji, limit: parseAmount(text) || null }));
+          if (data.budget) void actions.saveBudget({ ...data.budget, buckets: buckets.length ? buckets : DEFAULT_BUCKETS });
+          onClose();
+        }}
+        style={{ width: "100%", padding: "13px", marginTop: 16 }}
+      >
+        Guardar
+      </button>
+    </Sheet>
+  );
+}
+
+function GoalForm({ actions, onDone }: { actions: PersonalActions; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [target, setTarget] = useState("");
+  const [emoji, setEmoji] = useState("🐷");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        void actions.addGoal(name.trim(), emoji, parseAmount(target) || null);
+        onDone();
+      }}
+      style={{ borderTop: `1px solid ${C.border}`, paddingTop: 10, marginTop: 6 }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+        {GOAL_EMOJIS.map((e) => (
+          <button key={e} type="button" onClick={() => setEmoji(e)} aria-label={`Ícono ${e}`} style={{ fontSize: 20, border: `1.5px solid ${emoji === e ? C.green : "transparent"}`, background: "transparent", borderRadius: 10, padding: 3, cursor: "pointer" }}>
+            {e}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input className="ala-input" autoFocus placeholder="¿Para qué ahorras?" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={{ flex: 1.4 }} />
+        <input className="ala-input" inputMode="decimal" placeholder="Meta $" value={target} onChange={(e) => setTarget(e.target.value)} style={{ flex: 1, width: 0 }} />
+      </div>
+      <button className="ala-btn-primary" type="submit" disabled={!name.trim()} style={{ width: "100%", padding: 11, marginTop: 8 }}>
+        Crear meta
+      </button>
+    </form>
+  );
+}
+
+const KIND_ICON: Record<MoveKind, string> = { gasto: "💸", ingreso: "💵", ahorro: "🐷", retiro: "↩️" };
+
+function MoveRow({ m, data, onRemove }: { m: PersonalMove; data: PersonalData; onRemove: () => void }) {
+  const goal = m.goalId ? data.goals.find((g) => g.id === m.goalId) : null;
+  const fixed = m.fixedId ? data.fixed.find((f) => f.id === m.fixedId) : null;
+  const bucket = data.budget?.buckets.find((b) => b.name === m.bucket);
+  const title =
+    m.note ||
+    (m.kind === "gasto" ? (fixed ? fixed.name : (m.bucket ?? "Gasto")) : m.kind === "ingreso" ? "Ingreso extra" : m.kind === "ahorro" ? `Ahorro${goal ? ` · ${goal.name}` : ""}` : `Saqué del ahorro${goal ? ` · ${goal.name}` : ""}`);
+  const sub = [m.kind === "gasto" ? (fixed ? "Gasto fijo" : bucket ? `${bucket.emoji} ${bucket.name}` : m.bucket) : null, (m.kind === "ahorro" || m.kind === "retiro") && goal && m.note ? `${goal.emoji} ${goal.name}` : null, new Date(m.at).toLocaleDateString("es-CL", { day: "numeric", month: "short" })]
+    .filter(Boolean)
+    .join(" · ");
+  const sign = m.kind === "ingreso" || m.kind === "retiro" ? "+" : "−";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.border}` }}>
+      <span style={{ fontSize: 18, width: 24, textAlign: "center" }} aria-hidden>
+        {KIND_ICON[m.kind]}
+      </span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</div>
+        <div style={{ fontSize: 11.5, color: C.textMuted }}>{sub}</div>
+      </div>
+      <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>
+        {sign}
+        {money(m.amount)}
+      </span>
+      <button
+        aria-label="Borrar movimiento"
+        onClick={() => window.confirm("¿Borrar este movimiento?") && onRemove()}
+        style={{ border: "none", background: "transparent", color: C.textMuted, fontSize: 14, cursor: "pointer", padding: 4 }}
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Pantalla
+export function MiPlata({ userId }: { userId: string }) {
+  const { data, loaded, error, actions } = usePersonal(userId);
+  const [offset, setOffset] = useState(0);
+  const [sheet, setSheet] = useState<null | { kind: MoveKind; goalId?: string | null } | "budget" | "buckets">(null);
+  const [addingFixed, setAddingFixed] = useState(false);
+  const [fixedName, setFixedName] = useState("");
+  const [fixedAmount, setFixedAmount] = useState("");
+  const [addingGoal, setAddingGoal] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  const s = useMemo(() => monthSummary(data, offset), [data, offset]);
+  const prev = useMemo(() => monthSummary(data, offset + 1), [data, offset]);
+  const savings = useMemo(() => savingsByGoal(data), [data]);
+  const totalSaved = [...savings.values()].reduce((a, v) => a + v, 0);
+  const free = freeOf(data.budget);
+  const month = new Date(s.start);
+  const prevName = MONTHS[new Date(prev.start).getMonth()];
+  const prevLeftoverNote = `Sobró en ${prevName}`;
+  const prevHandled = data.moves.some((m) => m.kind === "ahorro" && m.note === prevLeftoverNote && m.at >= prev.start && m.at < prev.end);
+  const showLeftover = offset === 0 && free != null && prev.moves.length > 0 && prev.left > 0 && !prevHandled;
+
+  if (!loaded) return <div style={{ padding: 30, textAlign: "center", color: C.textMuted }}>Cargando…</div>;
+  if (free == null)
+    return (
+      <div className="ala-card" style={card}>
+        <BudgetForm data={data} actions={actions} onDone={() => undefined} first />
+      </div>
+    );
+
+  const fixedPaidAmount = s.spent - s.variable;
+  const fijos = fixedPaidAmount + s.fixedPending;
+  const ahorroNeto = Math.max(0, s.saved - s.withdrawn);
+  const base = s.free + s.extra + Math.max(0, s.withdrawn - s.saved);
+  const segs = [
+    { key: "fijos", name: "Gastos fijos", value: fijos, color: C.blue },
+    { key: "gastos", name: "Gastado", value: s.variable, color: C.clay },
+    { key: "ahorro", name: "Ahorrado", value: ahorroNeto, color: C.green },
+    { key: "queda", name: "Te queda", value: Math.max(0, s.left), color: C.segBg },
+  ].filter((x) => x.value > 0);
+  const segTotal = Math.max(1, segs.reduce((a, x) => a + x.value, 0));
+  const buckets = data.budget?.buckets?.length ? data.budget.buckets : DEFAULT_BUCKETS;
+  const bucketRows = [...buckets.map((b) => ({ ...b, spent: s.byBucket.get(b.name) ?? 0 })), ...[...s.byBucket.entries()].filter(([k]) => !buckets.some((b) => b.name === k)).map(([name, spent]) => ({ name, emoji: "🏷️", limit: null, spent }))].filter(
+    (b) => b.spent > 0 || b.limit,
+  );
+  const bucketMax = Math.max(1, ...bucketRows.map((b) => Math.max(b.spent, b.limit ?? 0)));
+  const list = showAll ? s.moves : s.moves.slice(0, 8);
+
+  return (
+    <div>
+      {error && (
+        <div onClick={actions.clearError} style={{ fontSize: 13, background: C.redSoft, color: C.text, borderRadius: 12, padding: "8px 12px", marginBottom: 10 }}>
+          {error}
+        </div>
+      )}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+        <button className="ala-icon-btn" disabled={offset >= 11} onClick={() => setOffset(offset + 1)} aria-label="Mes anterior">
+          ‹
+        </button>
+        <div style={{ fontWeight: 800, fontSize: 17, textTransform: "capitalize" }}>
+          {MONTHS[month.getMonth()]} {month.getFullYear()}
+        </div>
+        <button className="ala-icon-btn" disabled={offset === 0} onClick={() => setOffset(offset - 1)} aria-label="Mes siguiente">
+          ›
+        </button>
+      </div>
+
+      {/* ---------- Lo que queda ---------- */}
+      <div className="ala-card" style={card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <div style={label}>{s.isCurrent ? "Te queda" : "Te sobró"}</div>
+          <button className="ala-link" onClick={() => setSheet("budget")} style={{ fontSize: 12.5 }}>
+            Ajustar
+          </button>
+        </div>
+        <div style={{ fontSize: 36, fontWeight: 900, letterSpacing: -0.8, marginTop: 2, color: s.left < 0 ? C.red : C.text }}>{s.left < 0 ? `−${money(-s.left)}` : money(s.left)}</div>
+        <div style={{ fontSize: 13, color: C.textMuted }}>
+          de {money(base)} libres{s.extra > 0 ? ` (incluye ${money(s.extra)} extra)` : ""}
+        </div>
+        <div style={{ display: "flex", gap: 2, height: 14, marginTop: 12 }} role="img" aria-label={segs.map((x) => `${x.name} ${money(x.value)}`).join(", ")}>
+          {segs.map((x, i) => (
+            <div
+              key={x.key}
+              title={`${x.name}: ${money(x.value)}`}
+              className="ala-bar"
+              style={{
+                flex: x.value,
+                minWidth: 4,
+                background: x.color,
+                border: x.key === "queda" ? `1px solid ${C.border}` : "none",
+                borderRadius: `${i === 0 ? 4 : 0}px ${i === segs.length - 1 ? 4 : 0}px ${i === segs.length - 1 ? 4 : 0}px ${i === 0 ? 4 : 0}px`,
+              }}
+            />
+          ))}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 12px", marginTop: 10 }}>
+          {segs.map((x) => (
+            <div key={x.key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
+              <span style={{ width: 9, height: 9, borderRadius: 3, background: x.color, border: x.key === "queda" ? `1px solid ${C.textMuted}` : "none", flexShrink: 0 }} />
+              <span style={{ color: C.textMuted, flex: 1 }}>{x.name}</span>
+              <span style={{ fontWeight: 800 }}>{Math.round((x.value / segTotal) * 100)}%</span>
+            </div>
+          ))}
+        </div>
+        {s.isCurrent && (
+          <div style={{ fontSize: 13, marginTop: 12, padding: "8px 10px", borderRadius: 12, background: s.left < 0 ? C.redSoft : C.greenSoft, color: C.text, lineHeight: 1.4 }}>
+            {s.left < 0
+              ? `⚠️ Te pasaste por ${money(-s.left)}. Puedes sacar del ahorro o recortar gastos.`
+              : `Puedes gastar ≈ ${money(Math.floor(s.perDay))} por día hasta fin de mes (${s.daysLeft} ${s.daysLeft === 1 ? "día" : "días"}).${s.fixedPending > 0 ? ` Ya reservé ${money(s.fixedPending)} para tus fijos.` : ""}`}
+          </div>
+        )}
+      </div>
+
+      {s.isCurrent && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 12 }}>
+          {(
+            [
+              ["gasto", "💸", "Gasto"],
+              ["ahorro", "🐷", "Ahorrar"],
+              ["ingreso", "💵", "Ingreso"],
+            ] as Array<[MoveKind, string, string]>
+          ).map(([k, icon, text]) => (
+            <button key={k} className="ala-card ala-press" onClick={() => setSheet({ kind: k })} style={{ ...card, marginBottom: 0, padding: "12px 6px", cursor: "pointer", display: "grid", justifyItems: "center", gap: 2, color: C.text }}>
+              <span style={{ fontSize: 22 }}>{icon}</span>
+              <span style={{ fontWeight: 800, fontSize: 13.5 }}>{text}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {showLeftover && (
+        <div className="ala-card" style={{ ...card, background: C.goldSoft }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>🎉 En {prevName} te sobraron {money(prev.left)}</div>
+          <div style={{ fontSize: 13, color: C.textMuted, margin: "4px 0 10px" }}>¿Lo guardas para que no se pierda en gastos?</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {[...data.goals.map((g) => ({ id: g.id as string | null, text: `${g.emoji} ${g.name}` })), { id: null, text: "🐷 Ahorro general" }].map((g) => (
+              <Chip
+                key={g.id ?? "general"}
+                on={false}
+                onClick={() => void actions.addMove({ kind: "ahorro", amount: Math.round(prev.left), note: prevLeftoverNote, bucket: null, fixedId: null, goalId: g.id, at: prev.end - 60_000 })}
+              >
+                {g.text}
+              </Chip>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Gastos fijos ---------- */}
+      <Section
+        title="Mis gastos fijos"
+        right={
+          data.fixed.length ? (
+            <span style={{ fontSize: 12.5, color: C.textMuted }}>
+              {s.fixedPaid.size}/{data.fixed.length} pagados
+            </span>
+          ) : undefined
+        }
+      >
+        {data.fixed.length === 0 && !addingFixed && <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 6 }}>Teléfono, gimnasio, suscripciones… lo que pagas todos los meses.</div>}
+        {data.fixed.map((f) => {
+          const paid = s.fixedPaid.has(f.id);
+          const move = s.moves.find((m) => m.fixedId === f.id && m.kind === "gasto");
+          return (
+            <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderTop: `1px solid ${C.border}` }}>
+              <button
+                aria-label={paid ? `Marcar ${f.name} como no pagado` : `Marcar ${f.name} como pagado`}
+                disabled={!s.isCurrent && !paid}
+                onClick={() => {
+                  vibrate(10);
+                  if (paid && move) void actions.removeMove(move.id);
+                  else if (!paid) void actions.addMove({ kind: "gasto", amount: f.amount, note: f.name, bucket: null, fixedId: f.id, goalId: null, at: s.isCurrent ? Date.now() : s.end - 60_000 });
+                }}
+                style={{ width: 26, height: 26, borderRadius: 99, border: `2px solid ${paid ? C.green : C.border}`, background: paid ? C.green : "transparent", color: "#fff", fontWeight: 900, cursor: "pointer", flexShrink: 0 }}
+              >
+                {paid ? "✓" : ""}
+              </button>
+              <span style={{ flex: 1, fontWeight: 700, fontSize: 14, textDecoration: paid ? "line-through" : "none", color: paid ? C.textMuted : C.text }}>{f.name}</span>
+              <span style={{ fontWeight: 800 }}>{money(f.amount)}</span>
+              <button
+                aria-label={`Quitar ${f.name}`}
+                onClick={() => window.confirm(`¿Quitar ${f.name} de tus gastos fijos?`) && void actions.removeFixed(f.id)}
+                style={{ border: "none", background: "transparent", color: C.textMuted, cursor: "pointer", padding: 4 }}
+              >
+                ✕
+              </button>
+            </div>
+          );
+        })}
+        {addingFixed ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const n = parseAmount(fixedAmount);
+              if (!fixedName.trim() || !(n > 0)) return;
+              void actions.addFixed(fixedName.trim(), n);
+              setFixedName("");
+              setFixedAmount("");
+              setAddingFixed(false);
+            }}
+            style={{ display: "flex", gap: 6, marginTop: 8 }}
+          >
+            <input className="ala-input" autoFocus placeholder="Ej: Teléfono" value={fixedName} maxLength={60} onChange={(e) => setFixedName(e.target.value)} style={{ flex: 1.3, width: 0 }} />
+            <input className="ala-input" inputMode="decimal" placeholder="$" value={fixedAmount} onChange={(e) => setFixedAmount(e.target.value)} style={{ flex: 1, width: 0 }} />
+            <button className="ala-btn-primary" type="submit" style={{ padding: "0 14px" }}>
+              ✓
+            </button>
+          </form>
+        ) : (
+          <button className="ala-link" onClick={() => setAddingFixed(true)} style={{ marginTop: 8, fontSize: 13.5 }}>
+            + Agregar gasto fijo
+          </button>
+        )}
+        {data.fixed.length > 0 && (
+          <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>
+            Total {money(s.fixedTotal)} al mes · toca el círculo cuando lo pagues.
+          </div>
+        )}
+      </Section>
+
+      {/* ---------- En qué gasto ---------- */}
+      <Section
+        title="En qué gasto"
+        right={
+          <button className="ala-link" onClick={() => setSheet("buckets")} style={{ fontSize: 12.5 }}>
+            Topes
+          </button>
+        }
+      >
+        {bucketRows.length === 0 ? (
+          <div style={{ fontSize: 13, color: C.textMuted }}>Aún no anotas gastos este mes. Usa “💸 Gasto” y elige la categoría.</div>
+        ) : (
+          bucketRows.map((b) => {
+            const over = b.limit ? b.spent > b.limit : false;
+            const near = b.limit ? b.spent >= b.limit * 0.8 : false;
+            return (
+              <div key={b.name} style={{ marginBottom: 10 }} title={`${b.name}: ${money(b.spent)}${b.limit ? ` de ${money(b.limit)}` : ""}`}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, fontWeight: 600, gap: 8 }}>
+                  <span>
+                    {b.emoji} {b.name}
+                  </span>
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    {money(b.spent)}
+                    {b.limit ? <span style={{ color: C.textMuted, fontWeight: 500 }}> / {money(b.limit)}</span> : null}
+                  </span>
+                </div>
+                <div style={{ height: 8, marginTop: 4, position: "relative", background: b.limit ? C.segBg : "transparent", borderRadius: 4, width: b.limit ? `${(b.limit / bucketMax) * 100}%` : "100%" }}>
+                  <div
+                    className="ala-bar"
+                    style={{ width: b.limit ? `${Math.min(100, (b.spent / b.limit) * 100)}%` : `${Math.max(2, (b.spent / bucketMax) * 100)}%`, height: "100%", background: over ? C.red : C.clay, borderRadius: "0 4px 4px 0" }}
+                  />
+                </div>
+                {b.limit && (over || near) ? (
+                  <div style={{ fontSize: 11.5, marginTop: 3, color: over ? C.red : C.textMuted, fontWeight: 700 }}>
+                    {over ? `Te pasaste por ${money(b.spent - b.limit)}` : `Te quedan ${money(b.limit - b.spent)}`}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </Section>
+
+      {/* ---------- Ahorros ---------- */}
+      <Section title="Mis ahorros" right={<span style={{ fontWeight: 900, fontSize: 15 }}>{money(totalSaved)}</span>}>
+        {data.goals.length === 0 && !savings.get("") && !addingGoal && (
+          <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 6 }}>Crea una meta (viaje, emergencias, algo que quieres) y ve guardando de lo que te sobra.</div>
+        )}
+        {[...data.goals, ...(savings.get("") ? [{ id: "", name: "Ahorro general", emoji: "🐷", target: null } as PersonalGoal] : [])].map((g) => {
+          const saved = savings.get(g.id) ?? 0;
+          const pct = g.target ? Math.min(100, (saved / g.target) * 100) : null;
+          return (
+            <div key={g.id || "general"} style={{ padding: "9px 0", borderTop: `1px solid ${C.border}` }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 20 }}>{g.emoji}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{g.name}</div>
+                  <div style={{ fontSize: 12, color: C.textMuted }}>
+                    {money(saved)}
+                    {g.target ? ` de ${money(g.target)} · ${Math.round(pct!)}%` : ""}
+                    {g.target && saved < g.target ? ` · faltan ${money(g.target - saved)}` : g.target ? " · ¡meta cumplida! 🎉" : ""}
+                  </div>
+                </div>
+                {s.isCurrent && (
+                  <>
+                    <button className="ala-chip" onClick={() => setSheet({ kind: "ahorro", goalId: g.id || null })} style={{ padding: "5px 10px" }}>
+                      + Guardar
+                    </button>
+                    {saved > 0 && (
+                      <button className="ala-link" onClick={() => setSheet({ kind: "retiro", goalId: g.id || null })} style={{ fontSize: 12.5 }}>
+                        Sacar
+                      </button>
+                    )}
+                  </>
+                )}
+                {g.id && (
+                  <button
+                    aria-label={`Borrar meta ${g.name}`}
+                    onClick={() => window.confirm(`¿Borrar la meta ${g.name}? Lo ahorrado pasa a “Ahorro general”.`) && void actions.removeGoal(g.id)}
+                    style={{ border: "none", background: "transparent", color: C.textMuted, cursor: "pointer", padding: 4 }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              {pct !== null && (
+                <div style={{ height: 8, background: C.segBg, borderRadius: 4, marginTop: 6, overflow: "hidden" }}>
+                  <div className="ala-bar" style={{ width: `${Math.max(pct, saved > 0 ? 2 : 0)}%`, height: "100%", background: C.green, borderRadius: "0 4px 4px 0" }} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {addingGoal ? (
+          <GoalForm actions={actions} onDone={() => setAddingGoal(false)} />
+        ) : (
+          <button className="ala-link" onClick={() => setAddingGoal(true)} style={{ marginTop: 8, fontSize: 13.5 }}>
+            + Nueva meta de ahorro
+          </button>
+        )}
+        {s.saved > 0 && <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>Este mes guardaste {money(s.saved)}{s.withdrawn ? ` y sacaste ${money(s.withdrawn)}` : ""}.</div>}
+      </Section>
+
+      {/* ---------- Movimientos ---------- */}
+      <Section title="Movimientos del mes">
+        {s.moves.length === 0 ? (
+          <div style={{ fontSize: 13, color: C.textMuted }}>Sin movimientos todavía.</div>
+        ) : (
+          <>
+            {list.map((m) => (
+              <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} />
+            ))}
+            {s.moves.length > 8 && (
+              <button className="ala-btn-secondary" onClick={() => setShowAll(!showAll)} style={{ width: "100%", padding: 10, marginTop: 8 }}>
+                {showAll ? "Ver menos" : `Ver los ${s.moves.length} movimientos`}
+              </button>
+            )}
+          </>
+        )}
+      </Section>
+
+      <div style={{ fontSize: 12, color: C.textMuted, textAlign: "center", padding: "4px 12px 16px", lineHeight: 1.5 }}>🔒 Solo tú ves “Mi plata”. Nadie más del hogar puede verla.</div>
+
+      {sheet === "budget" && (
+        <Sheet title="Lo libre del mes" onClose={() => setSheet(null)}>
+          <BudgetForm data={data} actions={actions} onDone={() => setSheet(null)} />
+        </Sheet>
+      )}
+      {sheet === "buckets" && <BucketsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === "object" && <MoveSheet kind={sheet.kind} goalId={sheet.goalId} data={data} actions={actions} onClose={() => setSheet(null)} />}
+    </div>
+  );
+}

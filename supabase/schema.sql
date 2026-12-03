@@ -389,3 +389,8 @@ alter table public.store_prices enable row level security;
 -- household_memory: lo que el hogar pidió recordar al asistente (RLS por hogar, máx. 100 por hogar).
 -- Triggers protect_row / protect_tracked / protect_purchase y límites de tamaño contra manipulación de campos.
 -- export_backup(token): exportación completa para el respaldo semanal (netlify/functions/respaldo-semanal.mts → Netlify Blobs).
+
+
+-- "Mi plata" (finanzas personales, privadas por usuario): personal_budget, personal_fixed, personal_goals,
+-- personal_moves. RLS owner_only (user_id = auth.uid()) y trigger personal_owner que fija el dueño.
+-- Ver migración personal_finance. household_interests.monthly_budget: presupuesto de comida del hogar.
