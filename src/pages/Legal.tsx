@@ -72,6 +72,18 @@ export function Privacidad() {
               guardan solo en tu teléfono o computador, no en el servidor.
             </>,
             <>
+              <b>Copia en tu teléfono.</b> Para abrir al instante y funcionar sin señal, la app guarda en tu dispositivo una copia de los datos de tu
+              hogar y de tu conversación con el asistente. Se borra al cerrar sesión.
+            </>,
+            <>
+              <b>Memoria del asistente.</b> Lo que le pides recordar (por ejemplo, “somos vegetarianos”) se guarda en tu hogar; puedes verlo y
+              borrarlo en Más → Lo que Kasa recuerda. Los mensajes y fotos que envías al asistente se procesan con Google Gemini para responderte.
+            </>,
+            <>
+              <b>Copias de seguridad.</b> Una vez por semana se guarda una copia privada de los datos de los hogares (se conservan 8 semanas) para
+              poder recuperarlos ante un problema.
+            </>,
+            <>
               <b>Foto de perfil (opcional).</b> Si eliges una foto, se guarda achicada en el almacenamiento de la app con un enlace difícil de
               adivinar, para que tu familia la vea junto a tus movimientos. Si no subes una, no se guarda ninguna imagen.
             </>,

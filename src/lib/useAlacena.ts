@@ -40,10 +40,33 @@ export type TrackInput = {
 type Row = Record<string, unknown> & { id: string };
 
 /** Carga y sincroniza en tiempo real todos los datos de un hogar. */
+// Copia local de los datos del hogar: la app abre al instante y funciona sin señal (ej. dentro del súper).
+const SNAP_KEY = (h: string) => `kasa-datos:${h}`;
+function readSnapshot(h: string): AlacenaData | null {
+  try {
+    const raw = localStorage.getItem(SNAP_KEY(h));
+    if (!raw) return null;
+    const snap = JSON.parse(raw) as { v: number; data: AlacenaData };
+    return snap.v === 1 ? { ...EMPTY_DATA, ...snap.data } : null;
+  } catch {
+    return null;
+  }
+}
+function writeSnapshot(h: string, d: AlacenaData) {
+  try {
+    // Se recorta lo más pesado (historiales) para no llenar el teléfono.
+    const slim = { ...d, purchases: d.purchases.slice(0, 400), pricePoints: d.pricePoints.slice(-1500), activity: d.activity.slice(0, 40) };
+    localStorage.setItem(SNAP_KEY(h), JSON.stringify({ v: 1, at: Date.now(), data: slim }));
+  } catch {
+    /* sin espacio: no pasa nada */
+  }
+}
+
 export function useAlacena(profile: Profile | null, householdId: string) {
   const [error, setError] = useState("");
-  const [data, setData] = useState<AlacenaData>(EMPTY_DATA);
-  const [loaded, setLoaded] = useState(false);
+  const [data, setData] = useState<AlacenaData>(() => readSnapshot(householdId) ?? EMPTY_DATA);
+  const [loaded, setLoaded] = useState(() => readSnapshot(householdId) !== null);
+  const [offline, setOffline] = useState(false);
   const loadSeq = useRef(0);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -248,8 +271,14 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       });
       setLoaded(true);
       setError("");
+      setOffline(false);
     } catch (e) {
       if (seq !== loadSeq.current) return;
+      // Sin conexión pero con copia local: se sigue mostrando lo último guardado.
+      if (!navigator.onLine || readSnapshot(householdId)) {
+        setOffline(true);
+        return;
+      }
       setError(
         e && typeof e === "object" && "message" in e
           ? String((e as { message: unknown }).message)
@@ -660,11 +689,30 @@ export function useAlacena(profile: Profile | null, householdId: string) {
     };
   }
 
+  // Guarda la copia local cada vez que cambian los datos.
+  useEffect(() => {
+    if (!loaded) return;
+    const t = window.setTimeout(() => writeSnapshot(householdId, data), 800);
+    return () => window.clearTimeout(t);
+  }, [data, loaded, householdId]);
+  useEffect(() => {
+    const on = () => setOffline(false);
+    const off = () => setOffline(true);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    if (!navigator.onLine) setOffline(true);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
   return {
     error,
     retry: load,
     data,
     loaded,
+    offline,
     actions: {
       addPantry: safe(addPantry),
       changePantryQty: safe(changePantryQty),

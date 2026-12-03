@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { ReceiptButton } from "../components/ReceiptButton";
+import type { PickedImage } from "../lib/image";
 import { createPortal } from "react-dom";
 import { C, CATEGORY_COLORS, SHOPPING_CATEGORIES, money, type AlacenaData, type ShoppingItem } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
@@ -116,7 +118,7 @@ export function SuperMode({ data, actions, householdId, onClose }: { data: Alace
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-export function Gastos({ data, actions }: { data: AlacenaData; actions: Actions }) {
+export function Gastos({ data, actions, onScanReceipt }: { data: AlacenaData; actions: Actions; onScanReceipt?: (img: PickedImage) => void }) {
   const now = new Date();
   const [offset, setOffset] = useState(0);
   const month = new Date(now.getFullYear(), now.getMonth() - offset, 1);
@@ -145,6 +147,12 @@ export function Gastos({ data, actions }: { data: AlacenaData; actions: Actions 
 
   return (
     <div>
+      {onScanReceipt && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+          <div style={{ flex: 1, fontSize: 12.5, color: C.textMuted, lineHeight: 1.4 }}>¿Compraste algo? Saca una foto a la boleta y lo registro solo.</div>
+          <ReceiptButton onPick={onScanReceipt} />
+        </div>
+      )}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
         <button className="ala-icon-btn" disabled={!canGoBack} onClick={() => setOffset(offset + 1)} aria-label="Mes anterior">
           ‹

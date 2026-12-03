@@ -155,6 +155,7 @@ export function HouseholdGate({ session, children }: { session: Session; childre
     void run(async () => {
       const r = await supabase.auth.signOut();
       if (r.error) throw r.error;
+      clearLocalHouseholdData();
     });
 
   if (!showManagement) {
@@ -466,4 +467,15 @@ function InviteShare({ code, household, email }: { code: string; household: stri
       {error && <p className="ha-caption">{error}</p>}
     </div>
   );
+}
+
+/** Al cerrar sesión se borran las copias locales del hogar (datos y conversación con el asistente). */
+export function clearLocalHouseholdData() {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith("kasa-datos:") || k.startsWith("kasa-chat:") || k.startsWith("alacena-carro:")) localStorage.removeItem(k);
+    }
+  } catch {
+    /* sin almacenamiento */
+  }
 }

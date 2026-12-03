@@ -1,63 +1,58 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { json, readJson } from "../server/stores.js";
 import { guard } from "../server/auth.js";
+import { geminiAvailable, geminiJSON } from "../server/gemini.js";
 
 // POST /api/reconocer  { imageDataUrl: "data:image/jpeg;base64,..." } -> { name?, barcode?, error? }
-// Usa ANTHROPIC_API_KEY: en Netlify la inyecta AI Gateway automáticamente; en Vercel se agrega a mano.
+// Reconoce un producto de supermercado en una foto con Google Gemini (plan gratuito).
 const SCHEMA = {
   type: "object",
   properties: {
-    name: { type: "string", description: "Nombre corto del producto en español de Chile, con marca y formato si se ven. Vacío si no es un producto." },
-    barcode: { type: "string", description: "Dígitos del código de barras si se leen completos; si no, vacío." },
+    is_product: { type: "boolean", description: "true si en la foto hay un producto de supermercado, alimento o artículo del hogar" },
+    name: {
+      type: "string",
+      description:
+        'Nombre corto para buscarlo en un supermercado: tipo de producto + marca + formato si se ven (ej: "Leche entera Colun 1 L", "Arroz grado 2 Tucapel 1 kg", "Plátanos"). Sin descripciones largas.',
+    },
+    generic: { type: "string", description: 'Nombre genérico sin marca (ej: "Leche entera", "Arroz", "Detergente líquido")' },
+    barcode: { type: "string", description: "Dígitos del código de barras si se leen COMPLETOS (8 a 14 dígitos); si no, vacío." },
   },
-  required: ["name", "barcode"],
-  additionalProperties: false,
-} as const;
+  required: ["is_product", "name", "generic", "barcode"],
+};
+
+const PROMPT =
+  "Eres un experto en productos de supermercado de Latinoamérica. Mira la foto e identifica el producto principal (el más grande o centrado). " +
+  "Lee la marca y el formato del envase si se ven. Si es fruta, verdura u otro producto a granel, da su nombre común. " +
+  "Si la foto está borrosa pero se distingue el tipo de producto, igual da el nombre genérico. Si no hay ningún producto, is_product=false.";
+
+/** Reconoce el producto de una foto (base64). */
+export async function recognize(mimeType: string, data: string): Promise<{ name?: string; generic?: string; barcode?: string; error?: string }> {
+  const out = await geminiJSON<{ is_product?: boolean; name?: string; generic?: string; barcode?: string }>(
+    [{ text: PROMPT }, { inlineData: { mimeType, data } }],
+    SCHEMA,
+    { smart: true, temperature: 0 },
+  );
+  const barcode = (out.barcode ?? "").replace(/\D/g, "");
+  const name = (out.name || out.generic || "").trim().slice(0, 100);
+  if (!out.is_product && !barcode) return { error: "No vimos un producto en la foto. Acércate y enfoca la etiqueta." };
+  if (!name && !barcode) return { error: "No reconocimos el producto. Prueba con más luz, mostrando la etiqueta de frente." };
+  return { name: name || undefined, generic: out.generic?.trim().slice(0, 60) || undefined, barcode: barcode.length >= 8 && barcode.length <= 14 ? barcode : undefined };
+}
 
 export async function POST(req: Request): Promise<Response> {
   const allowed = await guard(req, "reconocer", 10, 200);
   if (typeof allowed !== "string") return allowed;
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return json({ error: "El reconocimiento por foto no está configurado. Escanea el código de barras o escribe el nombre." });
+  if (!geminiAvailable()) {
+    return json({ error: "El reconocimiento por foto no está activado. Escanea el código de barras o escribe el nombre." });
   }
   const body = await readJson<{ imageDataUrl?: unknown }>(req, 4_000_000);
   const url = typeof body?.imageDataUrl === "string" ? body.imageDataUrl : "";
   const m = url.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!m) return json({ error: "Imagen inválida." }, 400);
-
   try {
-    const client = new Anthropic();
-    const mediaType = m[1] as "image/jpeg" | "image/png" | "image/webp";
-    const prompt =
-      'Identifica el producto de supermercado de esta foto para agregarlo a una lista de compras. Responde con su nombre corto (ej: "Leche entera Colun 1 L") y el código de barras si se lee completo.';
-    const content = () => [
-      { type: "image" as const, source: { type: "base64" as const, media_type: mediaType, data: m[2] } },
-      { type: "text" as const, text: prompt },
-    ];
-    const outputConfig = { effort: "low" as const, format: { type: "json_schema" as const, schema: SCHEMA } };
-    // En Netlify AI Gateway (ANTHROPIC_BASE_URL inyectada) no pasan cabeceras beta: se usa la llamada estándar.
-    // Con una clave propia de Anthropic se activa además el respaldo automático ante rechazos.
-    const response = process.env.ANTHROPIC_BASE_URL
-      ? await client.messages.create({ model: "claude-opus-5-5", max_tokens: 2000, output_config: outputConfig, messages: [{ role: "user", content: content() }] })
-      : await client.beta.messages.create({
-          model: "claude-opus-5-5",
-          max_tokens: 2000,
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
-          output_config: outputConfig,
-          messages: [{ role: "user", content: content() }],
-        });
-    if (response.stop_reason === "refusal") return json({ error: "No pudimos reconocer esta foto." });
-    const text = response.content.find((b) => b.type === "text");
-    if (!text || text.type !== "text") return json({ error: "No reconocimos el producto, intenta otra foto" });
-    const parsed = JSON.parse(text.text) as { name?: string; barcode?: string };
-    const name = (parsed.name ?? "").trim().slice(0, 100);
-    const barcode = (parsed.barcode ?? "").replace(/\D/g, "");
-    if (!name && !barcode) return json({ error: "No reconocimos el producto, intenta otra foto" });
-    return json({ name: name || undefined, barcode: barcode.length >= 8 ? barcode : undefined });
+    return json(await recognize(m[1], m[2]));
   } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "Hay muchas fotos en proceso. Intenta en un minuto." });
-    if (e instanceof Anthropic.APIError) return json({ error: "El servicio de reconocimiento no respondió. Intenta de nuevo." });
-    return json({ error: "No pudimos procesar la foto." });
+    const code = (e as { code?: string }).code;
+    if (code === "rate") return json({ error: "Se usaron muchas fotos en poco rato. Intenta en un minuto." });
+    return json({ error: "El reconocimiento no respondió (la IA gratuita está saturada). Intenta de nuevo en unos segundos." });
   }
 }

@@ -384,3 +384,8 @@ alter table public.store_prices enable row level security;
 
 -- País del hogar (migración "household_country"): household_interests.country (código ISO de 2 letras, null = detectar).
 -- La caché de precios de otros países usa claves con prefijo ("pe: leche gloria").
+
+-- Asistente y estabilidad (migraciones "household_memory", "block_field_manipulation" y "backup_export", ya aplicadas):
+-- household_memory: lo que el hogar pidió recordar al asistente (RLS por hogar, máx. 100 por hogar).
+-- Triggers protect_row / protect_tracked / protect_purchase y límites de tamaño contra manipulación de campos.
+-- export_backup(token): exportación completa para el respaldo semanal (netlify/functions/respaldo-semanal.mts → Netlify Blobs).

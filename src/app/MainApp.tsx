@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { AVATARS, C, PROFILE_KEY, type Profile } from "../lib/alacena";
 import { loadSoundPref, play, setSoundPref, vibrate } from "../lib/sound";
@@ -7,16 +7,32 @@ import { useSessionUI } from "../auth/session";
 import { Logo } from "../components/Logo";
 import { Avatar, isPhoto } from "../components/Avatar";
 import { supabase } from "../lib/supabase";
+import { clearLocalHouseholdData } from "../auth/HouseholdGate";
+import type { PickedImage } from "../lib/image";
 import { Segmented } from "../components/ui";
 import { Inicio } from "./tabs/Inicio";
-import { Despensa } from "./tabs/Despensa";
-import { Donde, Lista, Precios } from "./tabs/Compras";
-import { Actividad, Deseos, Mascotas } from "./tabs/Hogar";
-import { Assistant } from "./Assistant";
-import { Gastos } from "./Extras";
+// Pantallas que se descargan solo al abrirlas (la app abre más rápido).
+const Despensa = lazy(() => import("./tabs/Despensa").then((m) => ({ default: m.Despensa })));
+const Lista = lazy(() => import("./tabs/Compras").then((m) => ({ default: m.Lista })));
+const Precios = lazy(() => import("./tabs/Compras").then((m) => ({ default: m.Precios })));
+const Donde = lazy(() => import("./tabs/Compras").then((m) => ({ default: m.Donde })));
+const Mascotas = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Mascotas })));
+const Deseos = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Deseos })));
+const Actividad = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Actividad })));
+const Assistant = lazy(() => import("./Assistant").then((m) => ({ default: m.Assistant })));
+const Gastos = lazy(() => import("./Extras").then((m) => ({ default: m.Gastos })));
+const Ofertas = lazy(() => import("./Ofertas").then((m) => ({ default: m.Ofertas })));
+const Seguimiento = lazy(() => import("./Seguimiento").then((m) => ({ default: m.Seguimiento })));
+
+function Loading() {
+  return (
+    <div style={{ padding: 40, display: "grid", placeItems: "center", color: C.textMuted, fontSize: 14 }}>
+      <span className="ala-pulse">Cargando…</span>
+    </div>
+  );
+}
 import { NotifyButton, ThemeRow } from "./Settings";
-import { Ofertas, useNewOffersCount } from "./Ofertas";
-import { Seguimiento } from "./Seguimiento";
+import { useNewOffersCount } from "../lib/offers";
 import { Tour, tourPending } from "./Tour";
 import { activeCountry, detectCountryOnline, detectedCountry, setActiveCountry } from "../lib/country";
 import { formatMoney } from "../../shared/countries";
@@ -34,10 +50,11 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
-  const [assistant, setAssistant] = useState<false | { ask?: string }>(false);
+  const [assistant, setAssistant] = useState<false | { ask?: string; image?: PickedImage }>(false);
+  const scanReceipt = (image: PickedImage) => setAssistant({ image });
   const [tour, setTour] = useState(tourPending);
   const [homeMenu, setHomeMenu] = useState(false);
-  const { data, loaded, actions, error, retry } = useAlacena(profile, householdId);
+  const { data, loaded, actions, error, retry, offline } = useAlacena(profile, householdId);
   // País detectado automáticamente al entrar (por la conexión; si no, la zona horaria del celular).
   // Define la moneda, los supermercados y las ofertas que se muestran.
   const [geoCountry, setGeoCountry] = useState(detectedCountry);
@@ -164,7 +181,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   else if (tab === "lista")
     content = (
       <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
-        <Lista data={data} actions={actions} />
+        <Lista data={data} actions={actions} onScanReceipt={scanReceipt} />
       </Page>
     );
   else if (tab === "despensa")
@@ -228,7 +245,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   else if (more === "gastos")
     content = (
       <Page title="Gastos del mes" subtitle="Lo que compraron, sumado por mes y categoría." onBack={() => setMore(null)}>
-        <Gastos data={data} actions={actions} />
+        <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} />
       </Page>
     );
   else if (more === "ia")
@@ -304,7 +321,10 @@ export function MainApp({ householdId, session }: { householdId: string; session
             desc="Si perdiste un teléfono o crees que alguien entró"
             onClick={() => {
               if (!confirm("Se cerrará tu sesión en todos los teléfonos y computadores. ¿Continuar?")) return;
-              void supabase.auth.signOut({ scope: "global" }).finally(() => window.location.reload());
+              void supabase.auth.signOut({ scope: "global" }).finally(() => {
+                clearLocalHouseholdData();
+                window.location.reload();
+              });
             }}
             danger
           />
@@ -341,6 +361,11 @@ export function MainApp({ householdId, session }: { householdId: string; session
         </div>
       )}
 
+      {offline && (
+        <div className="ala-offline" role="status">
+          📡 Sin conexión · ves lo último guardado. Los cambios se sincronizan al volver la señal.
+        </div>
+      )}
       {dueToast && (
         <div className="ala-toast" role="alert">
           <span style={{ fontSize: 20 }}>⏰</span>
@@ -352,7 +377,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
       )}
 
       <main className="ala-view" style={{ padding: "16px 16px 0", maxWidth: 600, margin: "0 auto" }} key={`${tab}:${more ?? ""}`}>
-        {content}
+        <Suspense fallback={<Loading />}>{content}</Suspense>
       </main>
 
       <button className="ala-fab ala-press" onClick={() => setAssistant({})} aria-label="Abrir asistente" title="Asistente">
@@ -362,7 +387,11 @@ export function MainApp({ householdId, session }: { householdId: string; session
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
       {tour && !editingProfile && <Tour name={profile?.name ?? null} onClose={() => setTour(false)} />}
-      {assistant && <Assistant data={data} actions={actions} initialAsk={assistant.ask} userName={profile?.name ?? null} onClose={() => setAssistant(false)} />}
+      {assistant && (
+        <Suspense fallback={null}>
+          <Assistant data={data} actions={actions} initialAsk={assistant.ask} initialImage={assistant.image} userName={profile?.name ?? null} onClose={() => setAssistant(false)} />
+        </Suspense>
+      )}
       {homeMenu && (
         <div className="ala-sheet-backdrop" onClick={() => setHomeMenu(false)}>
           <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Elegir hogar">

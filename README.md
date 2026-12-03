@@ -31,6 +31,19 @@ El país se **detecta automáticamente** al entrar (por la conexión a internet;
   🇭🇳 Honduras, 🇳🇮 Nicaragua y 🇩🇴 República Dominicana: supermercados con catálogo público (ver `shared/countries.ts`).
 - 🇻🇪 Venezuela, 🇺🇾 Uruguay, 🇪🇨 Ecuador, 🇧🇴 Bolivia y 🇵🇾 Paraguay: moneda local, aún sin tiendas conectadas.
 
+## Asistente (el "cerebro" de Kasa)
+
+- Memoria del hogar (Más → Lo que Kasa recuerda), resumen del día, conversación que se recuerda en el teléfono.
+- Busca precios y ofertas en vivo, compara la lista completa, responde gastos del mes y arma planes de comidas.
+- Lee fotos: boletas (registra compras con precios), refrigerador (recetas) y productos.
+- Usa Google Gemini gratis: intenta un modelo más inteligente y, si está saturado, uno rápido.
+
+## Estabilidad
+
+- Copia local de los datos: la app abre al instante y funciona sin señal.
+- Respaldo semanal automático (Netlify Blobs, 8 semanas).
+- Pantallas cargadas bajo demanda (app más liviana).
+
 ## Probar en local
 
 ```bash

@@ -31,6 +31,8 @@ import { play, vibrate } from "../../lib/sound";
 import { CameraCapture } from "../../components/CameraCapture";
 import { QuickAdd } from "../../components/QuickAdd";
 import { SuperMode } from "../Extras";
+import { ReceiptButton } from "../../components/ReceiptButton";
+import type { PickedImage } from "../../lib/image";
 import { activeCountry } from "../../lib/country";
 import { FollowButton, trackFromQuote } from "../Seguimiento";
 import { parseSize, sortByValue, unitPrice } from "../../../shared/units";
@@ -56,7 +58,7 @@ import {
 type Props = { data: AlacenaData; actions: Actions };
 
 // ---------------------------------------------------------------- Lista
-export function Lista({ data, actions }: Props) {
+export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?: (img: PickedImage) => void }) {
   const householdId = useHouseholdId();
   const [form, setForm] = useState({
     name: "",
@@ -243,6 +245,7 @@ export function Lista({ data, actions }: Props) {
           >
             📤 Compartir
           </button>
+          {onScanReceipt && <ReceiptButton onPick={onScanReceipt} compact />}
         </div>
       )}
       {superMode && (

@@ -3,12 +3,13 @@ import { C, guessCategory, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
 import { buildContext, countryLabel, describeAction, localNowISO, runActions, runUndo, type AIAction, type UndoOp } from "../lib/aiActions";
-import { fetchOffers, isForYou, offerInterests } from "./Ofertas";
+import { fetchOffers, isForYou, offerInterests } from "../lib/offers";
 import { relevance } from "../../shared/text";
 import { classify } from "../../shared/interests";
 import { unitPrice } from "../../shared/units";
 import { authHeaders, buscarPrecios, compararSupermercados, type Quote } from "../lib/api";
 import { useHouseholdId } from "../auth/household";
+import { compressImage, type PickedImage } from "../lib/image";
 import { computeHabits } from "../lib/habits";
 import { analyze } from "../lib/tracking";
 import { daysUntil } from "../lib/alacena";
@@ -85,31 +86,6 @@ function dailyBrief(d: AlacenaData, name: string | null): string {
   return `${hello} Esto es lo importante hoy:\n${lines.map((l) => `• ${l}`).join("\n")}\n\n¿En qué te ayudo?`;
 }
 
-/** Achica la foto (máx. 1280 px, JPEG) para enviarla rápido a la IA. */
-async function compressImage(file: File): Promise<{ mimeType: string; data: string; thumb: string }> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = reject;
-      im.src = url;
-    });
-    const draw = (max: number, q: number) => {
-      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.naturalWidth * scale);
-      c.height = Math.round(img.naturalHeight * scale);
-      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-      return c.toDataURL("image/jpeg", q);
-    };
-    const full = draw(1280, 0.8);
-    return { mimeType: "image/jpeg", data: full.split(",")[1] ?? "", thumb: draw(320, 0.7) };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 /** Muestra la respuesta como si se escribiera (rápido; se puede tocar para verla completa). */
 function Typewriter({ text, onDone, onStep }: { text: string; onDone: () => void; onStep: () => void }) {
   const [n, setN] = useState(0);
@@ -161,12 +137,15 @@ export function Assistant({
   onClose,
   initialAsk,
   userName,
+  initialImage,
 }: {
   data: AlacenaData;
   actions: Actions;
   onClose: () => void;
   initialAsk?: string;
   userName?: string | null;
+  /** Foto elegida antes de abrir el asistente (por ejemplo, "Escanear boleta"). */
+  initialImage?: PickedImage;
 }) {
   const householdId = useHouseholdId();
   const chatKey = `kasa-chat:${householdId}`;
@@ -213,7 +192,8 @@ export function Assistant({
   }, [msgs, busy]);
   useEffect(() => {
     // Pregunta que viene de una sugerencia de Inicio: se envía al abrir.
-    if (initialAsk) window.setTimeout(() => void handleRef.current(initialAsk), 50);
+    if (initialImage) window.setTimeout(() => void handleImageRef.current(initialImage), 50);
+    else if (initialAsk) window.setTimeout(() => void handleRef.current(initialAsk), 50);
     void authHeaders()
       .then((h) => fetch("/api/asistente", { headers: h }))
       .then((r) => (r.ok ? r.json() : { ai: false, voice: false }))
@@ -598,6 +578,7 @@ export function Assistant({
   }
 
   const handleRef = useRef<(q: string) => Promise<void>>(async () => undefined);
+  const handleImageRef = useRef<(img: PickedImage) => Promise<void>>(async () => undefined);
   async function handle(input: string, audio?: { mimeType: string; data: string }, image?: { mimeType: string; data: string; thumb: string }) {
     const q = input.trim() || (image ? "Mira esta foto y ayúdame" : "");
     if (!q && !audio) return;
@@ -625,6 +606,7 @@ export function Assistant({
   }
 
   handleRef.current = (q: string) => handle(q);
+  handleImageRef.current = (img: PickedImage) => handle("Registra esta boleta", undefined, img);
 
   async function recordAudio() {
     if (mediaRef.current?.state === "recording") {
