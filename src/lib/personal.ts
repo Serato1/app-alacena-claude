@@ -9,7 +9,7 @@ export type Bucket = { name: string; emoji: string; limit?: number | null };
 export type PersonalBudget = { income: number | null; house: number | null; housePct?: number | null; variable?: boolean; freeAmount: number | null; buckets: Bucket[] };
 /** Valores de un mes puntual (sueldo distinto, aporte distinto o libre distinto). month = "2026-12". */
 export type PersonalMonth = { month: string; income: number | null; house: number | null; freeAmount: number | null };
-export type PersonalFixed = { id: string; name: string; amount: number };
+export type PersonalFixed = { id: string; name: string; amount: number; emoji?: string; dueDay?: number | null; detail?: string | null; accountId?: string | null };
 export type PersonalGoal = { id: string; name: string; emoji: string; target: number | null };
 export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
 export type AccountKind = "debito" | "credito" | "digital" | "efectivo";
@@ -104,7 +104,10 @@ export type MonthSummary = {
   /** Gastos del mes (incluye los fijos ya pagados). */
   spent: number;
   fixedTotal: number;
+  /** Fijos pagados completos este mes. */
   fixedPaid: Set<string>;
+  /** Cuánto se ha pagado de cada fijo este mes (por id). */
+  fixedPaidAmt: Map<string, number>;
   /** Fijos que faltan por pagar este mes (se reservan). */
   fixedPending: number;
   /** Gastos que no son fijos. */
@@ -141,16 +144,18 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const spent = sum("gasto");
   const saved = sum("ahorro");
   const withdrawn = sum("retiro");
-  const fixedPaid = new Set(moves.filter((m) => m.kind === "gasto" && m.fixedId).map((m) => m.fixedId!));
+  const fixedPaidAmt = new Map<string, number>();
+  for (const m of allMoves) if (m.kind === "gasto" && m.fixedId) fixedPaidAmt.set(m.fixedId, (fixedPaidAmt.get(m.fixedId) ?? 0) + m.amount);
+  const fixedPaid = new Set(d.fixed.filter((f) => (fixedPaidAmt.get(f.id) ?? 0) >= f.amount * 0.999 && (fixedPaidAmt.get(f.id) ?? 0) > 0).map((f) => f.id));
   const fixedTotal = d.fixed.reduce((a, f) => a + f.amount, 0);
-  const fixedPending = d.fixed.filter((f) => !fixedPaid.has(f.id)).reduce((a, f) => a + f.amount, 0);
+  const fixedPending = d.fixed.reduce((a, f) => a + Math.max(0, f.amount - (fixedPaidAmt.get(f.id) ?? 0)), 0);
   const variable = moves.filter((m) => m.kind === "gasto" && !m.fixedId).reduce((a, m) => a + m.amount, 0);
   const left = free + extra + withdrawn - spent - saved - fixedPending;
   const daysInMonth = Math.round((end - start) / 86_400_000);
   const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : 0;
   const byBucket = new Map<string, number>();
   for (const m of moves) if (m.kind === "gasto" && !m.fixedId) byBucket.set(m.bucket || "Otros", (byBucket.get(m.bucket || "Otros") ?? 0) + m.amount);
-  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
+  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
 }
 
 /** Lo ahorrado (de todos los meses) por meta; la clave "" es el ahorro sin meta. */
@@ -250,7 +255,7 @@ export function usePersonal(userId: string) {
             readPdfs: !!ik.data.read_pdfs,
             consentedAt: ik.data.consented_at ? new Date(String(ik.data.consented_at)).getTime() : null,
           } : { connected: false, lastUsedAt: null, uses: 0 },
-      fixed: ((f.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), amount: num(x.amount) })),
+      fixed: ((f.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), amount: num(x.amount), emoji: String(x.emoji ?? "📌"), dueDay: (x.due_day as number | null) ?? null, detail: (x.detail as string | null) ?? null, accountId: (x.account_id as string | null) ?? null })),
       goals: ((g.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), emoji: String(x.emoji ?? "🎯"), target: numOrNull(x.target) })),
       moves: [...new Map([...((m.data ?? []) as Record<string, unknown>[]), ...((all.data ?? []) as Record<string, unknown>[])].map((x) => [String(x.id), x])).values()].map(toMove),
     };
@@ -369,6 +374,14 @@ export function usePersonal(userId: string) {
       patch((d) => ({ ...d, fixed: [...d.fixed, { id, name, amount }] }));
       const ok = await run(() => supabase.from("personal_fixed").insert({ name: name.slice(0, 60), amount }));
       if (ok) await load();
+    },
+    saveFixed: async (f: { id?: string; name: string; amount: number; emoji: string; dueDay: number | null; detail: string | null; accountId: string | null }) => {
+      const row = { name: f.name.trim().slice(0, 60), amount: f.amount, emoji: f.emoji || "📌", due_day: f.dueDay, detail: f.detail?.trim().slice(0, 300) || null, account_id: f.accountId };
+      if (f.id) patch((d) => ({ ...d, fixed: d.fixed.map((x) => (x.id === f.id ? { ...x, ...f } : x)) }));
+      else patch((d) => ({ ...d, fixed: [...d.fixed, { ...f, id: tmp() }] }));
+      const ok = await run(() => (f.id ? supabase.from("personal_fixed").update(row).eq("id", f.id) : supabase.from("personal_fixed").insert(row)));
+      if (ok) await load();
+      return ok;
     },
     removeFixed: async (id: string) => {
       patch((d) => ({ ...d, fixed: d.fixed.filter((f) => f.id !== id) }));

@@ -229,7 +229,7 @@ const TOPICS: Topic[] = [
           items={[
             "“Te queda” es lo libre que te queda este mes, y cuánto puedes gastar por día.",
             "💸 Gasto, 🐷 Ahorrar y 💵 Ingreso anotan movimientos al toque.",
-            "📊 Resumen: tus gastos fijos personales (márcalos al pagarlos), en qué gastas y tus topes por categoría.",
+            "📊 Resumen: tus gastos fijos personales y en qué gastas. Cada gasto fijo tiene monto, día de vencimiento, con qué lo pagas y un detalle; arriba ves “✓ Pagado” y “⏳ Falta pagar”. Toca el círculo al pagarlo, o toca el nombre para pagar otro monto o editarlo.",
             "🧾 Movimientos: todo lo del mes. 🔁 es una transferencia, 📧 llegó solo del correo, 📄 de una cartola.",
             "💳 Cuentas: tus tarjetas y cuentas, cuánto tiene cada una y para qué la usas (personal, casa, ahorro…). Los gastos de una cuenta “de la casa” no se descuentan de lo tuyo.",
             "🐷 Ahorros: crea metas y guarda plata en ellas. Si te sobra a fin de mes, Kasa te ofrece guardarlo.",

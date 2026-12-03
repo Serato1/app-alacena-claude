@@ -14,6 +14,7 @@ import {
   type MoveKind,
   type PersonalActions,
   type PersonalData,
+  type PersonalFixed,
   type PersonalGoal,
   type PersonalMove,
 } from "../lib/personal";
@@ -467,15 +468,144 @@ function MoveRow({ m, data, onRemove }: { m: PersonalMove; data: PersonalData; o
 }
 
 // ------------------------------------------------------------ Pantalla
+const FIXED_EMOJIS = ["📌", "📱", "💇", "💅", "🏋️", "📺", "🎵", "☁️", "🚌", "⛽", "🎓", "💊", "🐶", "💳", "🏦", "🎮"];
+
+function FixedForm({ f, data, actions, onClose }: { f: PersonalFixed | null; data: PersonalData; actions: PersonalActions; onClose: () => void }) {
+  const [name, setName] = useState(f?.name ?? "");
+  const [emoji, setEmoji] = useState(f?.emoji ?? "📌");
+  const [amount, setAmount] = useState(f ? String(f.amount) : "");
+  const [dueDay, setDueDay] = useState(f?.dueDay ? String(f.dueDay) : "");
+  const [detail, setDetail] = useState(f?.detail ?? "");
+  const [accountId, setAccountId] = useState<string | null>(f?.accountId ?? null);
+  const [busy, setBusy] = useState(false);
+  const d = Number(dueDay);
+  return (
+    <Sheet title={f ? "Editar gasto fijo" : "Nuevo gasto fijo"} onClose={onClose}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 10 }}>
+        {FIXED_EMOJIS.map((e) => (
+          <button key={e} type="button" onClick={() => setEmoji(e)} aria-label={e} style={{ fontSize: 20, width: 36, height: 36, borderRadius: 10, border: `2px solid ${emoji === e ? C.green : "transparent"}`, background: C.segBg, cursor: "pointer" }}>
+            {e}
+          </button>
+        ))}
+      </div>
+      <input className="ala-input" placeholder="Ej: Teléfono, Peluquería, Netflix" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginBottom: 8 }} />
+      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+        <div style={{ flex: 1.3 }}>
+          <AmountInput value={amount} onChange={setAmount} placeholder="$ al mes" />
+        </div>
+        <input className="ala-input" inputMode="numeric" placeholder="Vence el día…" value={dueDay} onChange={(e) => setDueDay(e.target.value.replace(/\D/g, "").slice(0, 2))} style={{ flex: 1, width: 0 }} />
+      </div>
+      <textarea className="ala-input" placeholder="Detalle (opcional): plan, n° de cliente, dónde se paga…" value={detail} maxLength={300} rows={2} onChange={(e) => setDetail(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, resize: "vertical", fontFamily: "inherit" }} />
+      {(data.accounts?.length ?? 0) > 0 && (
+        <>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted, marginBottom: 6 }}>¿Con qué lo pagas?</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+            {data.accounts!.map((a) => (
+              <Chip key={a.id} on={accountId === a.id} onClick={() => setAccountId(accountId === a.id ? null : a.id)}>
+                {accountLabel(a)}
+              </Chip>
+            ))}
+          </div>
+        </>
+      )}
+      <button
+        className="ala-btn-primary ala-press"
+        disabled={busy || !name.trim() || !(parseAmount(amount) > 0)}
+        onClick={async () => {
+          setBusy(true);
+          const ok = await actions.saveFixed({ id: f?.id, name, amount: parseAmount(amount), emoji, dueDay: d >= 1 && d <= 31 ? d : null, detail: detail || null, accountId });
+          setBusy(false);
+          if (ok) onClose();
+        }}
+        style={{ width: "100%", padding: 13 }}
+      >
+        Guardar
+      </button>
+    </Sheet>
+  );
+}
+
+function FixedDetailSheet(p: {
+  f: PersonalFixed;
+  got: number;
+  paid: boolean;
+  due: string | null;
+  pays: PersonalMove[];
+  canPay: boolean;
+  accountName: string | null;
+  onPay: (n: number) => void;
+  onRemovePay: (id: string) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const [other, setOther] = useState("");
+  const left = Math.max(0, p.f.amount - p.got);
+  const box = { background: C.segBg, borderRadius: 12, padding: "8px 10px" } as const;
+  return (
+    <Sheet title={`${p.f.emoji ?? "📌"} ${p.f.name}`} onClose={p.onClose}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+        <div style={box}>
+          <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>Monto al mes</div>
+          <div style={{ fontWeight: 900, fontSize: 16 }}>{money(p.f.amount)}</div>
+        </div>
+        <div style={box}>
+          <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>{p.paid ? "Estado" : "Falta pagar"}</div>
+          <div style={{ fontWeight: 900, fontSize: 16 }}>{p.paid ? "✓ Pagado" : money(left)}</div>
+        </div>
+      </div>
+      <div style={{ fontSize: 12.5, color: C.textMuted, marginBottom: 10 }}>
+        {[p.f.dueDay ? `Vence el día ${p.f.dueDay} de cada mes` : "Sin fecha de vencimiento", p.accountName ? `Se paga con ${p.accountName}` : null, !p.paid && p.due ? p.due : null].filter(Boolean).join(" · ")}
+      </div>
+      {p.f.detail && <div style={{ fontSize: 13.5, background: C.segBg, borderRadius: 10, padding: "8px 10px", marginBottom: 12, whiteSpace: "pre-wrap", lineHeight: 1.45 }}>{p.f.detail}</div>}
+      {!p.paid && p.canPay && (
+        <>
+          <button className="ala-btn-primary ala-press" onClick={() => p.onPay(Math.max(1, left))} style={{ width: "100%", padding: 12, marginBottom: 8 }}>
+            ✓ Marcar pagado ({money(left)})
+          </button>
+          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+            <div style={{ flex: 1 }}>
+              <AmountInput value={other} onChange={setOther} placeholder="Pagué otro monto…" />
+            </div>
+            <button className="ala-btn-secondary" disabled={!(parseAmount(other) > 0)} onClick={() => p.onPay(parseAmount(other))} style={{ padding: "0 14px" }}>
+              Anotar
+            </button>
+          </div>
+        </>
+      )}
+      {p.pays.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ ...label, marginBottom: 4 }}>Pagos de este mes</div>
+          {p.pays.map((m) => (
+            <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: `1px solid ${C.border}`, fontSize: 13.5 }}>
+              <span style={{ flex: 1 }}>{new Date(m.at).toLocaleDateString("es-CL", { day: "numeric", month: "long" })}</span>
+              <b>{money(m.amount)}</b>
+              <button aria-label="Borrar pago" onClick={() => window.confirm("¿Borrar este pago?") && p.onRemovePay(m.id)} style={{ border: "none", background: "transparent", color: C.textMuted, cursor: "pointer" }}>
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between" }}>
+        <button className="ala-link" onClick={p.onEdit} style={{ fontSize: 13.5 }}>
+          ✏️ Editar
+        </button>
+        <button className="ala-link" onClick={p.onDelete} style={{ fontSize: 13.5, color: C.red }}>
+          Quitar
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 export function MiPlata({ userId }: { userId: string }) {
   const { data, loaded, error, actions } = usePersonal(userId);
   const [offset, setOffset] = useState(0);
   const [sheet, setSheet] = useState<null | { kind: MoveKind; goalId?: string | null } | "budget" | "buckets" | "month">(null);
-  const [addingFixed, setAddingFixed] = useState(false);
-  const [fixedName, setFixedName] = useState("");
-  const [fixedAmount, setFixedAmount] = useState("");
   const [addingGoal, setAddingGoal] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [fixedSheet, setFixedSheet] = useState<null | { edit: PersonalFixed | null } | { detail: PersonalFixed }>(null);
   const [view, setView] = useState<"resumen" | "movimientos" | "cuentas" | "ahorros">("resumen");
 
   const s = useMemo(() => monthSummary(data, offset), [data, offset]);
@@ -514,6 +644,22 @@ export function MiPlata({ userId }: { userId: string }) {
   );
   const bucketMax = Math.max(1, ...bucketRows.map((b) => Math.max(b.spent, b.limit ?? 0)));
   const list = showAll ? s.allMoves : s.allMoves.slice(0, 8);
+  const today = new Date().getDate();
+  const dueOf = (f: PersonalFixed) => {
+    if (!s.isCurrent || !f.dueDay) return null;
+    const diff = f.dueDay - today;
+    return diff < 0 ? { text: `Venció el ${f.dueDay}`, tone: "red" as const } : diff === 0 ? { text: "Vence hoy", tone: "red" as const } : diff <= 3 ? { text: `Vence en ${diff} ${diff === 1 ? "día" : "días"}`, tone: "gold" as const } : { text: `Vence el ${f.dueDay}`, tone: "muted" as const };
+  };
+  const fixedLate = data.fixed.filter((f) => !s.fixedPaid.has(f.id) && dueOf(f)?.tone === "red");
+  const payFixed = (f: PersonalFixed, amount: number) =>
+    void actions.addMove({ kind: "gasto", amount, note: f.name, bucket: null, fixedId: f.id, goalId: null, accountId: f.accountId ?? null, at: s.isCurrent ? Date.now() : s.end - 60_000 });
+  const toggleFixed = (f: PersonalFixed) => {
+    vibrate(10);
+    const mine = s.allMoves.filter((m) => m.fixedId === f.id && m.kind === "gasto");
+    if (s.fixedPaid.has(f.id)) {
+      if (window.confirm(`¿Desmarcar ${f.name} como pagado?`)) mine.forEach((m) => void actions.removeMove(m.id));
+    } else payFixed(f, Math.max(1, f.amount - (s.fixedPaidAmt.get(f.id) ?? 0)));
+  };
 
   return (
     <div>
@@ -675,73 +821,73 @@ export function MiPlata({ userId }: { userId: string }) {
 
       {/* ---------- Gastos fijos ---------- */}
       <Section
-        title="Mis gastos fijos"
+        title="📌 Mis gastos fijos"
         right={
-          data.fixed.length ? (
-            <span style={{ fontSize: 12.5, color: C.textMuted }}>
-              {s.fixedPaid.size}/{data.fixed.length} pagados
-            </span>
-          ) : undefined
+          <button className="ala-link" onClick={() => setFixedSheet({ edit: null })} style={{ fontSize: 12.5 }}>
+            + Agregar
+          </button>
         }
       >
-        {data.fixed.length === 0 && !addingFixed && <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 6 }}>Teléfono, gimnasio, suscripciones… lo que pagas todos los meses.</div>}
-        {data.fixed.map((f) => {
-          const paid = s.fixedPaid.has(f.id);
-          const move = s.moves.find((m) => m.fixedId === f.id && m.kind === "gasto");
-          return (
-            <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderTop: `1px solid ${C.border}` }}>
-              <button
-                aria-label={paid ? `Marcar ${f.name} como no pagado` : `Marcar ${f.name} como pagado`}
-                disabled={!s.isCurrent && !paid}
-                onClick={() => {
-                  vibrate(10);
-                  if (paid && move) void actions.removeMove(move.id);
-                  else if (!paid) void actions.addMove({ kind: "gasto", amount: f.amount, note: f.name, bucket: null, fixedId: f.id, goalId: null, at: s.isCurrent ? Date.now() : s.end - 60_000 });
-                }}
-                style={{ width: 26, height: 26, borderRadius: 99, border: `2px solid ${paid ? C.green : C.border}`, background: paid ? C.green : "transparent", color: "#fff", fontWeight: 900, cursor: "pointer", flexShrink: 0 }}
-              >
-                {paid ? "✓" : ""}
-              </button>
-              <span style={{ flex: 1, fontWeight: 700, fontSize: 14, textDecoration: paid ? "line-through" : "none", color: paid ? C.textMuted : C.text }}>{f.name}</span>
-              <span style={{ fontWeight: 800 }}>{money(f.amount)}</span>
-              <button
-                aria-label={`Quitar ${f.name}`}
-                onClick={() => window.confirm(`¿Quitar ${f.name} de tus gastos fijos?`) && void actions.removeFixed(f.id)}
-                style={{ border: "none", background: "transparent", color: C.textMuted, cursor: "pointer", padding: 4 }}
-              >
-                ✕
-              </button>
-            </div>
-          );
-        })}
-        {addingFixed ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const n = parseAmount(fixedAmount);
-              if (!fixedName.trim() || !(n > 0)) return;
-              void actions.addFixed(fixedName.trim(), n);
-              setFixedName("");
-              setFixedAmount("");
-              setAddingFixed(false);
-            }}
-            style={{ display: "flex", gap: 6, marginTop: 8 }}
-          >
-            <input className="ala-input" autoFocus placeholder="Ej: Teléfono" value={fixedName} maxLength={60} onChange={(e) => setFixedName(e.target.value)} style={{ flex: 1.3, width: 0 }} />
-            <input className="ala-input" inputMode="decimal" placeholder="$" value={fixedAmount} onChange={(e) => setFixedAmount(e.target.value)} style={{ flex: 1, width: 0 }} />
-            <button className="ala-btn-primary" type="submit" style={{ padding: "0 14px" }}>
-              ✓
-            </button>
-          </form>
+        {data.fixed.length === 0 ? (
+          <div style={{ fontSize: 13, color: C.textMuted }}>Teléfono, peluquería, gimnasio, suscripciones… lo que pagas todos los meses. Agrégalos con su monto y el día que vencen.</div>
         ) : (
-          <button className="ala-link" onClick={() => setAddingFixed(true)} style={{ marginTop: 8, fontSize: 13.5 }}>
-            + Agregar gasto fijo
-          </button>
-        )}
-        {data.fixed.length > 0 && (
-          <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>
-            Total {money(s.fixedTotal)} al mes · toca el círculo cuando lo pagues.
-          </div>
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+              <div style={{ background: C.segBg, borderRadius: 12, padding: "8px 10px" }}>
+                <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>✓ Pagado ({s.fixedPaid.size}/{data.fixed.length})</div>
+                <div style={{ fontWeight: 900, fontSize: 16 }}>{money(s.fixedTotal - s.fixedPending)}</div>
+              </div>
+              <div style={{ background: fixedLate.length ? C.redSoft : C.segBg, borderRadius: 12, padding: "8px 10px" }}>
+                <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>⏳ Falta pagar</div>
+                <div style={{ fontWeight: 900, fontSize: 16 }}>{money(s.fixedPending)}</div>
+              </div>
+            </div>
+            <div style={{ height: 8, background: C.segBg, borderRadius: 4, overflow: "hidden" }}>
+              <div className="ala-bar" style={{ width: `${s.fixedTotal ? ((s.fixedTotal - s.fixedPending) / s.fixedTotal) * 100 : 0}%`, height: "100%", background: C.green, borderRadius: "0 4px 4px 0" }} />
+            </div>
+            {[
+              ["Falta pagar", data.fixed.filter((f) => !s.fixedPaid.has(f.id)).sort((x, y) => (x.dueDay ?? 99) - (y.dueDay ?? 99))],
+              ["Pagados", data.fixed.filter((f) => s.fixedPaid.has(f.id))],
+            ].map(([title, list]) =>
+              (list as PersonalFixed[]).length ? (
+                <div key={title as string}>
+                  <div style={{ ...label, fontSize: 11, margin: "12px 0 2px" }}>{title as string}</div>
+                  {(list as PersonalFixed[]).map((f) => {
+                    const paid = s.fixedPaid.has(f.id);
+                    const got = s.fixedPaidAmt.get(f.id) ?? 0;
+                    const due = paid ? null : dueOf(f);
+                    const last = s.allMoves.find((m) => m.fixedId === f.id && m.kind === "gasto");
+                    const acc = data.accounts?.find((x) => x.id === f.accountId);
+                    return (
+                      <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.border}` }}>
+                        <button
+                          aria-label={paid ? `Marcar ${f.name} como no pagado` : `Marcar ${f.name} como pagado`}
+                          disabled={!s.isCurrent && !paid}
+                          onClick={() => toggleFixed(f)}
+                          style={{ width: 28, height: 28, borderRadius: 99, border: `2px solid ${paid ? C.green : due?.tone === "red" ? C.red : C.border}`, background: paid ? C.green : "transparent", color: "#fff", fontWeight: 900, cursor: "pointer", flexShrink: 0 }}
+                        >
+                          {paid ? "✓" : ""}
+                        </button>
+                        <button onClick={() => setFixedSheet({ detail: f })} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: 0, textAlign: "left", color: C.text, cursor: "pointer" }}>
+                          <div style={{ fontWeight: 700, fontSize: 14.5, color: paid ? C.textMuted : C.text }}>
+                            {f.emoji ?? "📌"} {f.name}
+                          </div>
+                          <div style={{ fontSize: 12, color: paid || !due ? C.textMuted : due.tone === "red" ? C.red : due.tone === "gold" ? C.gold : C.textMuted, fontWeight: due && due.tone !== "muted" ? 700 : 400 }}>
+                            {paid && last
+                              ? `✓ Pagado el ${new Date(last.at).toLocaleDateString("es-CL", { day: "numeric", month: "short" })}${acc ? ` · ${accountLabel(acc)}` : ""}`
+                              : [got > 0 ? `Pagaste ${money(got)}, faltan ${money(f.amount - got)}` : null, due?.text ?? "Sin fecha de vencimiento", acc ? accountLabel(acc) : null].filter(Boolean).join(" · ")}
+                          </div>
+                          {f.detail && <div style={{ fontSize: 11.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.detail}</div>}
+                        </button>
+                        <span style={{ fontWeight: 800, color: paid ? C.textMuted : C.text }}>{money(f.amount)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null,
+            )}
+            <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>Toca el círculo cuando lo pagues. Toca el nombre para ver el detalle, pagar otro monto o editarlo.</div>
+          </>
         )}
       </Section>
 
@@ -898,6 +1044,29 @@ export function MiPlata({ userId }: { userId: string }) {
           <MonthForm data={data} actions={actions} start={s.start} onDone={() => setSheet(null)} />
         </Sheet>
       )}
+      {fixedSheet && "edit" in fixedSheet && <FixedForm f={fixedSheet.edit} data={data} actions={actions} onClose={() => setFixedSheet(null)} />}
+      {fixedSheet && "detail" in fixedSheet && (() => {
+        const f = data.fixed.find((x) => x.id === fixedSheet.detail.id) ?? fixedSheet.detail;
+        const got = s.fixedPaidAmt.get(f.id) ?? 0;
+        const paid = s.fixedPaid.has(f.id);
+        const pays = s.allMoves.filter((m) => m.fixedId === f.id && m.kind === "gasto");
+        return (
+          <FixedDetailSheet
+            f={f}
+            got={got}
+            paid={paid}
+            due={dueOf(f)?.text ?? null}
+            pays={pays}
+            canPay={s.isCurrent}
+            accountName={(() => { const a = data.accounts?.find((x) => x.id === f.accountId); return a ? accountLabel(a) : null; })()}
+            onPay={(n) => { payFixed(f, n); setFixedSheet(null); }}
+            onRemovePay={(id) => void actions.removeMove(id)}
+            onEdit={() => setFixedSheet({ edit: f })}
+            onDelete={() => { if (window.confirm(`¿Quitar ${f.name} de tus gastos fijos?`)) { void actions.removeFixed(f.id); setFixedSheet(null); } }}
+            onClose={() => setFixedSheet(null)}
+          />
+        );
+      })()}
       {sheet === "buckets" && <BucketsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
       {sheet && typeof sheet === "object" && <MoveSheet kind={sheet.kind} goalId={sheet.goalId} data={data} actions={actions} onClose={() => setSheet(null)} />}
     </div>
