@@ -99,16 +99,24 @@ async function rataPage(before?: string): Promise<{ offers: Offer[]; oldest?: st
   return { offers, oldest };
 }
 
-async function fetchRata(pages = 3): Promise<Offer[]> {
+// Las ofertas de Descuentos Rata suelen durar horas: solo se muestran las de las últimas 24 h
+// (si hay muy pocas, hasta 36 h) para no mostrar precios que ya no existen.
+const RATA_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const RATA_FALLBACK_AGE_MS = 36 * 60 * 60 * 1000;
+
+async function fetchRata(pages = 4): Promise<Offer[]> {
   const all: Offer[] = [];
   let before: string | undefined;
   for (let i = 0; i < pages; i++) {
     const { offers, oldest } = await rataPage(before);
     all.push(...offers);
+    // Si la publicación más antigua de esta página ya es vieja, no hace falta seguir.
+    if (offers.length && Math.min(...offers.map((o) => o.postedAt)) < Date.now() - RATA_FALLBACK_AGE_MS) break;
     if (!oldest || oldest === before) break;
     before = oldest;
   }
-  return all;
+  const fresh = all.filter((o) => Date.now() - o.postedAt <= RATA_MAX_AGE_MS);
+  return fresh.length >= 10 ? fresh : all.filter((o) => Date.now() - o.postedAt <= RATA_FALLBACK_AGE_MS);
 }
 
 // --------------------------------------------------- Knasta

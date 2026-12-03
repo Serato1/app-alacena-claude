@@ -131,6 +131,9 @@ function Linkified({ text }: { text: string }) {
 
 function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boolean; wished: string | null; data: AlacenaData; actions: Actions }) {
   const [imgOk, setImgOk] = useState(true);
+  // Las ofertas relámpago (Descuentos Rata) suelen durar pocas horas.
+  const ageH = (Date.now() - o.postedAt) / 36e5;
+  const mayHaveEnded = o.source === "Descuentos Rata" && ageH > 12;
   return (
     <article className="ala-offer">
       {o.image && imgOk && (
@@ -140,8 +143,13 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
         </a>
       )}
       <div style={{ padding: "12px 14px 10px" }}>
-        {(isNew || wished || o.solotodo) && (
+        {(isNew || wished || o.solotodo || mayHaveEnded) && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+            {mayHaveEnded && (
+              <span className="ala-offer-chip" style={{ color: C.gold, background: C.goldSoft }}>
+                ⏳ Publicada hace {Math.round(ageH)} h · puede haber terminado
+              </span>
+            )}
             {isNew && <span className="ala-offer-chip" style={{ color: C.red, background: C.redSoft }}>NUEVA</span>}
             {o.solotodo?.atMin && <span className="ala-offer-chip" style={{ color: C.green, background: C.greenSoft }}>🏆 Precio más bajo del mes</span>}
             {o.solotodo && o.pct ? <span className="ala-offer-chip" style={{ color: C.blue, background: C.blueSoft }}>📉 {o.pct}% bajo su promedio de 30 días</span> : null}
@@ -192,7 +200,7 @@ function OfferCard({ o, isNew, wished, data, actions }: { o: Offer; isNew: boole
             )}
             {o.solotodo ? ` · promedio 30 días ${money(o.solotodo.avg30)}` : ""}
           </span>
-          <span>{o.source === "Descuentos Rata" ? timeLabel(o.postedAt) : "hoy"}</span>
+          <span>{o.source === "Descuentos Rata" ? timeLabel(o.postedAt) : o.source === "Knasta" ? "precio revisado hoy" : "precio de hoy"}</span>
         </div>
       </div>
     </article>

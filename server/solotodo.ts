@@ -68,8 +68,8 @@ export async function productHistory(productId: number, days = 30): Promise<Solo
       if (!byDay.has(day) || p < byDay.get(day)!) byDay.set(day, p);
     }
     const last = regs[regs.length - 1];
-    // Precio vigente: el último registro de la tienda, si es de los últimos 2 días.
-    if (Date.now() - new Date(last.timestamp).getTime() < 2 * DAY) {
+    // Precio vigente: el último registro de la tienda, si es de las últimas 24 horas.
+    if (Date.now() - new Date(last.timestamp).getTime() < DAY) {
       storesCount++;
       const p = Number(last.offer_price);
       if (!current || p < current.price) {
