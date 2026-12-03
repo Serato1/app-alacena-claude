@@ -31,7 +31,7 @@ export const KINDS: Array<{ key: AccountKind; label: string }> = [
   { key: "efectivo", label: "Efectivo" },
 ];
 export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number; accountId?: string | null; source?: "manual" | "correo" | "cartola"; merchant?: string | null; isTransfer?: boolean };
-export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; accounts?: PersonalAccount[]; ingest?: IngestStatus; fixed: PersonalFixed[]; goals: PersonalGoal[]; moves: PersonalMove[] };
+export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; accounts?: PersonalAccount[]; ingest?: IngestStatus; fixed: PersonalFixed[]; /** Monto de un gasto fijo solo para un mes: clave `${fixedId}|${YYYY-MM}`. */ fixedMonths?: Record<string, number>; goals: PersonalGoal[]; moves: PersonalMove[] };
 
 export const DEFAULT_BUCKETS: Bucket[] = [
   { name: "Comida y salidas", emoji: "🍔" },
@@ -108,6 +108,8 @@ export type MonthSummary = {
   fixedPaid: Set<string>;
   /** Cuánto se ha pagado de cada fijo este mes (por id). */
   fixedPaidAmt: Map<string, number>;
+  /** Monto de cada fijo en este mes (el habitual o el cambiado solo para este mes). */
+  fixedAmount: Map<string, number>;
   /** Fijos que faltan por pagar este mes (se reservan). */
   fixedPending: number;
   /** Gastos que no son fijos. */
@@ -144,18 +146,21 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const spent = sum("gasto");
   const saved = sum("ahorro");
   const withdrawn = sum("retiro");
+  const mk = monthKey(start);
+  const fixedAmount = new Map(d.fixed.map((f) => [f.id, d.fixedMonths?.[`${f.id}|${mk}`] ?? f.amount]));
+  const amt = (f: PersonalFixed) => fixedAmount.get(f.id) ?? f.amount;
   const fixedPaidAmt = new Map<string, number>();
   for (const m of allMoves) if (m.kind === "gasto" && m.fixedId) fixedPaidAmt.set(m.fixedId, (fixedPaidAmt.get(m.fixedId) ?? 0) + m.amount);
-  const fixedPaid = new Set(d.fixed.filter((f) => (fixedPaidAmt.get(f.id) ?? 0) >= f.amount * 0.999 && (fixedPaidAmt.get(f.id) ?? 0) > 0).map((f) => f.id));
-  const fixedTotal = d.fixed.reduce((a, f) => a + f.amount, 0);
-  const fixedPending = d.fixed.reduce((a, f) => a + Math.max(0, f.amount - (fixedPaidAmt.get(f.id) ?? 0)), 0);
+  const fixedPaid = new Set(d.fixed.filter((f) => (fixedPaidAmt.get(f.id) ?? 0) >= amt(f) * 0.999 && (fixedPaidAmt.get(f.id) ?? 0) > 0).map((f) => f.id));
+  const fixedTotal = d.fixed.reduce((a, f) => a + amt(f), 0);
+  const fixedPending = d.fixed.reduce((a, f) => a + Math.max(0, amt(f) - (fixedPaidAmt.get(f.id) ?? 0)), 0);
   const variable = moves.filter((m) => m.kind === "gasto" && !m.fixedId).reduce((a, m) => a + m.amount, 0);
   const left = free + extra + withdrawn - spent - saved - fixedPending;
   const daysInMonth = Math.round((end - start) / 86_400_000);
   const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : 0;
   const byBucket = new Map<string, number>();
   for (const m of moves) if (m.kind === "gasto" && !m.fixedId) byBucket.set(m.bucket || "Otros", (byBucket.get(m.bucket || "Otros") ?? 0) + m.amount);
-  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
+  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedAmount, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
 }
 
 /** Lo ahorrado (de todos los meses) por meta; la clave "" es el ahorro sin meta. */
@@ -193,7 +198,7 @@ export function usePersonal(userId: string) {
   const load = useCallback(async () => {
     const since = new Date();
     since.setMonth(since.getMonth() - 13, 1);
-    const [b, f, g, m, all, mo, ac, ik] = await Promise.all([
+    const [b, f, g, m, all, mo, ac, ik, fm] = await Promise.all([
       supabase.from("personal_budget").select("*").eq("user_id", userId).maybeSingle(),
       supabase.from("personal_fixed").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_goals").select("*").eq("user_id", userId).order("created_at"),
@@ -203,6 +208,7 @@ export function usePersonal(userId: string) {
       supabase.from("personal_months").select("*").eq("user_id", userId).gte("month", monthKey(since.getTime())),
       supabase.from("personal_accounts").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_ingest_keys").select("last_used_at,uses,read_pdfs,consented_at").eq("user_id", userId).maybeSingle(),
+      supabase.from("personal_fixed_months").select("fixed_id,month,amount").eq("user_id", userId).gte("month", monthKey(since.getTime())),
     ]);
     const err = b.error ?? f.error ?? g.error ?? m.error;
     if (err) {
@@ -236,6 +242,7 @@ export function usePersonal(userId: string) {
             buckets: Array.isArray(row.buckets) && row.buckets.length ? (row.buckets as Bucket[]) : DEFAULT_BUCKETS,
           }
         : null,
+      fixedMonths: Object.fromEntries(((fm.error ? [] : fm.data ?? []) as Record<string, unknown>[]).map((x) => [`${x.fixed_id}|${x.month}`, num(x.amount)])),
       months: ((mo.error ? [] : mo.data ?? []) as Record<string, unknown>[]).map((x) => ({ month: String(x.month), income: numOrNull(x.income), house: numOrNull(x.house), freeAmount: numOrNull(x.free_amount) })),
       accounts: ((ac.error ? [] : ac.data ?? []) as Record<string, unknown>[]).map((x) => ({
         id: String(x.id),
@@ -374,6 +381,22 @@ export function usePersonal(userId: string) {
       patch((d) => ({ ...d, fixed: [...d.fixed, { id, name, amount }] }));
       const ok = await run(() => supabase.from("personal_fixed").insert({ name: name.slice(0, 60), amount }));
       if (ok) await load();
+    },
+    setFixedMonth: async (fixedId: string, month: string, amount: number | null) => {
+      const key = `${fixedId}|${month}`;
+      patch((d) => {
+        const fm = { ...(d.fixedMonths ?? {}) };
+        if (amount == null) delete fm[key];
+        else fm[key] = amount;
+        return { ...d, fixedMonths: fm };
+      });
+      const ok = await run(() =>
+        amount == null
+          ? supabase.from("personal_fixed_months").delete().eq("fixed_id", fixedId).eq("month", month)
+          : supabase.from("personal_fixed_months").upsert({ fixed_id: fixedId, month, amount }),
+      );
+      if (!ok) await load();
+      return ok;
     },
     saveFixed: async (f: { id?: string; name: string; amount: number; emoji: string; dueDay: number | null; detail: string | null; accountId: string | null }) => {
       const row = { name: f.name.trim().slice(0, 60), amount: f.amount, emoji: f.emoji || "📌", due_day: f.dueDay, detail: f.detail?.trim().slice(0, 300) || null, account_id: f.accountId };

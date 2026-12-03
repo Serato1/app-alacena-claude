@@ -18,9 +18,9 @@ export type HouseBill = {
 export type HousePayment = { id: string; billId: string | null; month: string; amount: number; note: string | null; paidBy: string | null; paidAt: number };
 export type HouseMember = { userId: string; name: string; contribution: number | null; payDay: number | null; canView: boolean; isOwner: boolean; hasRow: boolean };
 export type HouseAccess = { member: boolean; owner: boolean; canView: boolean };
-export type HouseData = { access: HouseAccess | null; budget: number | null; members: HouseMember[]; bills: HouseBill[]; payments: HousePayment[] };
+export type HouseData = { access: HouseAccess | null; budget: number | null; members: HouseMember[]; bills: HouseBill[]; payments: HousePayment[]; /** Monto de una cuenta solo para un mes: clave `${billId}|${YYYY-MM}`. */ monthAmounts: Record<string, number> };
 
-const EMPTY: HouseData = { access: null, budget: null, members: [], bills: [], payments: [] };
+const EMPTY: HouseData = { access: null, budget: null, members: [], bills: [], payments: [], monthAmounts: {} };
 export const monthOf = (t: number) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -46,14 +46,17 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
       return;
     }
     const since = monthOf(Date.now() - 400 * 864e5);
-    const [hf, hfm, hm, bills, pays] = await Promise.all([
+    const [hf, hfm, hm, bills, pays, bm] = await Promise.all([
       supabase.from("house_finance").select("budget").eq("household_id", householdId).maybeSingle(),
       supabase.from("house_finance_members").select("user_id,name,contribution,pay_day,can_view").eq("household_id", householdId),
       supabase.from("household_members").select("user_id,display_name").eq("household_id", householdId),
       supabase.from("house_bills").select("id,name,emoji,amount,kind,link_purchases,due_day,account,detail,sort").eq("household_id", householdId).order("sort").order("created_at"),
       supabase.from("house_bill_payments").select("id,bill_id,month,amount,note,paid_by,paid_at").eq("household_id", householdId).gte("month", since).order("paid_at", { ascending: false }),
+      supabase.from("house_bill_months").select("bill_id,month,amount").eq("household_id", householdId).gte("month", since),
     ]);
-    const err = hf.error || hfm.error || hm.error || bills.error || pays.error;
+    const err = hf.error || hfm.error || hm.error || bills.error || pays.error || bm.error;
+    const monthAmounts: Record<string, number> = {};
+    for (const r of bm.data ?? []) monthAmounts[`${r.bill_id}|${r.month}`] = Number(r.amount);
     if (err) setError("No se pudieron cargar las cuentas de la casa.");
     const rows = new Map((hfm.data ?? []).map((r) => [r.user_id as string, r]));
     const seen = new Set<string>();
@@ -82,6 +85,7 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
       bills: (bills.data ?? [])
         .filter((b) => !billIds.has(b.id) && billIds.add(b.id))
         .map((b) => ({ id: b.id, name: b.name, emoji: b.emoji, amount: Number(b.amount), kind: b.kind, linkPurchases: b.link_purchases, dueDay: b.due_day, account: b.account, detail: b.detail ?? null, sort: b.sort })),
+      monthAmounts,
       payments: dedupe(pays.data ?? []).map((p) => ({ id: p.id, billId: p.bill_id, month: p.month, amount: Number(p.amount), note: p.note, paidBy: p.paid_by, paidAt: Date.parse(p.paid_at) })),
     });
     setLoaded(true);
@@ -96,6 +100,7 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
       .channel(`house-finance-${householdId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "house_bill_payments", filter: `household_id=eq.${householdId}` }, () => void load())
       .on("postgres_changes", { event: "*", schema: "public", table: "house_bills", filter: `household_id=eq.${householdId}` }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "house_bill_months", filter: `household_id=eq.${householdId}` }, () => void load())
       .subscribe();
     return () => {
       document.removeEventListener("visibilitychange", onFocus);
@@ -137,6 +142,11 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
     removeBill: (id: string) => run(supabase.from("house_bills").delete().eq("id", id)),
     addPayment: (p: { billId: string | null; month: string; amount: number; note?: string | null }) =>
       run(supabase.from("house_bill_payments").insert({ household_id: householdId, bill_id: p.billId, month: p.month, amount: p.amount, note: p.note ?? null })),
+    /** Cambia el monto de una cuenta solo para ese mes (null = volver al habitual). */
+    setMonthAmount: (billId: string, month: string, amount: number | null) =>
+      amount == null
+        ? run(supabase.from("house_bill_months").delete().eq("bill_id", billId).eq("month", month))
+        : run(supabase.from("house_bill_months").upsert({ household_id: householdId, bill_id: billId, month, amount })),
     removePayment: (id: string) => run(supabase.from("house_bill_payments").delete().eq("id", id)),
     reload: load,
   };
@@ -153,14 +163,16 @@ export type HouseActions = ReturnType<typeof useHouseFinance>["actions"];
 /** Resumen de un mes: cuánto se planificó, cuánto se pagó y gastó en cada cuenta, y los aportes. */
 export function houseMonth(d: HouseData, month: string, purchasesTotal: number) {
   const pays = d.payments.filter((p) => p.month === month);
-  const bills = d.bills.map((b) => {
+  const bills = d.bills.map((base) => {
+    const custom = d.monthAmounts[`${base.id}|${month}`];
+    const b = { ...base, usual: base.amount, custom: custom != null, amount: custom ?? base.amount };
     const mine = pays.filter((p) => p.billId === b.id);
     const manual = mine.reduce((a, p) => a + p.amount, 0);
     const auto = b.linkPurchases ? purchasesTotal : 0;
     const spent = manual + auto;
     return { ...b, payments: mine, manual, auto, spent, paid: b.kind === "fijo" ? manual >= b.amount * 0.999 && manual > 0 : spent >= b.amount, over: Math.max(0, spent - b.amount) };
   });
-  const planned = d.bills.reduce((a, b) => a + b.amount, 0);
+  const planned = bills.reduce((a, b) => a + b.amount, 0);
   const spent = bills.reduce((a, b) => a + b.spent, 0);
   const contributions = d.members.reduce((a, m) => a + (m.contribution ?? 0), 0);
   const aportes = d.members.map((m) => ({ ...m, received: pays.filter((p) => p.billId === null && p.note === `aporte:${m.userId}`) }));

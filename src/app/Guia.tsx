@@ -172,13 +172,14 @@ const TOPICS: Topic[] = [
             "Arriba ves “✓ Pagado” y “⏳ Falta pagar” con los montos, y la lista se separa en “Falta pagar” y “Pagadas”.",
             "Si una cuenta está por vencer sale en amarillo; si ya venció, en rojo.",
             "Toca el nombre de la cuenta para ver su detalle, anotar un pago de otro monto (pago parcial) o editarla.",
+            "¿Este mes llegó más o menos? En el detalle toca “✏️ Cambiar” y pon el monto de este mes: solo cambia ese mes y los demás siguen con el habitual. Al lado verás “habitual $…”.",
           ]}
         />
         <Tip>Cada mes empieza con todas las fijas sin pagar: así siempre sabes qué falta.</Tip>
         <H>📊 Gastos variables (súper, feria, pasajes, mascotas…)</H>
         <Steps
           items={[
-            "Tienen un tope al mes. Cada vez que gastan, toquen “+ Anotar” y escriban cuánto.",
+            "Tienen un tope al mes. Cada vez que gastan, toquen “+ Anotar” y escriban cuánto. Si un mes necesitan más o menos, cambien el tope solo de ese mes con “✏️ Cambiar”.",
             "La barra muestra cuánto llevan y cuánto queda; se pone amarilla cerca del tope y roja si se pasan.",
             "Si marcas “Sumar solas las compras”, lo que registran en la lista, el modo súper o las boletas se suma automáticamente.",
           ]}
@@ -229,7 +230,7 @@ const TOPICS: Topic[] = [
           items={[
             "“Te queda” es lo libre que te queda este mes, y cuánto puedes gastar por día.",
             "💸 Gasto, 🐷 Ahorrar y 💵 Ingreso anotan movimientos al toque.",
-            "📊 Resumen: tus gastos fijos personales y en qué gastas. Cada gasto fijo tiene monto, día de vencimiento, con qué lo pagas y un detalle; arriba ves “✓ Pagado” y “⏳ Falta pagar”. Toca el círculo al pagarlo, o toca el nombre para pagar otro monto o editarlo.",
+            "📊 Resumen: tus gastos fijos personales y en qué gastas. Cada gasto fijo tiene monto, día de vencimiento, con qué lo pagas y un detalle; arriba ves “✓ Pagado” y “⏳ Falta pagar”. Toca el círculo al pagarlo, o toca el nombre para cambiar el monto solo de este mes, pagar otro monto o editarlo.",
             "🧾 Movimientos: todo lo del mes. 🔁 es una transferencia, 📧 llegó solo del correo, 📄 de una cartola.",
             "💳 Cuentas: tus tarjetas y cuentas, cuánto tiene cada una y para qué la usas (personal, casa, ahorro…). Los gastos de una cuenta “de la casa” no se descuentan de lo tuyo.",
             "🐷 Ahorros: crea metas y guarda plata en ellas. Si te sobra a fin de mes, Kasa te ofrece guardarlo.",

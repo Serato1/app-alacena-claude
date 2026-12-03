@@ -3,7 +3,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { C, money, type Purchase } from "../lib/alacena";
 import { houseMonth, monthOf, useHouseFinance, type HouseActions, type HouseBill, type HouseData, type HouseMember, type HousePayment } from "../lib/house";
 import { vibrate } from "../lib/sound";
-import { AmountInput, Chip, Sheet, parseAmount } from "./MiPlata";
+import { AmountInput, Chip, MonthAmount, Sheet, parseAmount } from "./MiPlata";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const card: CSSProperties = { background: C.card, border: `1px solid ${C.border}`, borderRadius: 18, padding: 16, marginBottom: 12 };
@@ -184,7 +184,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                     ))}
                   </>
                 )}
-                <div style={{ ...muted, marginTop: 8 }}>Toca el círculo cuando la paguen. Toca el nombre para ver el detalle, pagar otro monto o editarla.</div>
+                <div style={{ ...muted, marginTop: 8 }}>Toca el círculo cuando la paguen. Toca el nombre para cambiar el monto de este mes (si llegó más o menos), ver el detalle o editarla.</div>
               </>
             )}
           </Section>
@@ -216,6 +216,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                   </button>
                   <div style={{ display: "grid", justifyItems: "end", gap: 4 }}>
                     <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>{money(b.amount)}</span>
+                    {b.custom && <span style={{ fontSize: 11, color: C.gold, fontWeight: 700, whiteSpace: "nowrap" }}>habitual {money(b.usual)}</span>}
                     {isCurrent && (
                       <button className="ala-chip" onClick={() => setSheet({ pay: b })} style={{ padding: "3px 9px", fontSize: 12 }}>
                         + Anotar
@@ -225,7 +226,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                 </div>
               );
             })}
-            {variable.length > 0 && <div style={{ ...muted, marginTop: 8 }}>Anota lo que van gastando con “+ Anotar”. Toca una para ver lo anotado o editarla.</div>}
+            {variable.length > 0 && <div style={{ ...muted, marginTop: 8 }}>Anota lo que van gastando con “+ Anotar”. Toca una para ver lo anotado, cambiar el tope solo de este mes o editarla.</div>}
           </Section>
 
           {/* ---------- Aportes ---------- */}
@@ -302,7 +303,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
         const b = s.bills.find((x) => x.id === sheet.detail!.id);
         return b ? <FixedDetail b={b} due={dueInfo(b)} month={month} isCurrent={isCurrent} nameOf={nameOf} actions={actions} onEdit={() => setSheet({ bill: b })} onClose={() => setSheet(null)} /> : null;
       })()}
-      {sheet && typeof sheet === "object" && sheet.pay && <PaySheet onEdit={() => setSheet({ bill: sheet.pay })} bill={sheet.pay} entries={s.bills.find((b) => b.id === sheet.pay!.id)?.payments ?? []} nameOf={nameOf} month={month} actions={actions} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === "object" && sheet.pay && <PaySheet onEdit={() => setSheet({ bill: sheet.pay })} bill={s.bills.find((b) => b.id === sheet.pay!.id) ?? { ...sheet.pay, usual: sheet.pay.amount, custom: false, payments: [], manual: 0, auto: 0, spent: 0, paid: false, over: 0 }} entries={s.bills.find((b) => b.id === sheet.pay!.id)?.payments ?? []} nameOf={nameOf} month={month} actions={actions} onClose={() => setSheet(null)} />}
     </div>
   );
 }
@@ -335,7 +336,10 @@ function FixedRow({ b, due, nameOf, onToggle, onOpen, disabled }: { b: BillMonth
         </div>
         {b.detail && <div style={{ fontSize: 11.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.detail}</div>}
       </button>
-      <span style={{ fontWeight: 800, whiteSpace: "nowrap", color: b.paid ? C.textMuted : C.text }}>{money(b.amount)}</span>
+      <span style={{ display: "grid", justifyItems: "end" }}>
+        <span style={{ fontWeight: 800, whiteSpace: "nowrap", color: b.paid ? C.textMuted : C.text }}>{money(b.amount)}</span>
+        {b.custom && <span style={{ fontSize: 11, color: C.gold, fontWeight: 700, whiteSpace: "nowrap" }}>habitual {money(b.usual)}</span>}
+      </span>
     </div>
   );
 }
@@ -346,9 +350,10 @@ function FixedDetail({ b, due, month, isCurrent, nameOf, actions, onEdit, onClos
   return (
     <Sheet title={`${b.emoji} ${b.name}`} onClose={onClose}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
-        <Mini title="Monto del mes" value={money(b.amount)} />
         <Mini title={b.paid ? "Estado" : "Falta pagar"} value={b.paid ? "✓ Pagada" : money(left)} warn={!b.paid && due?.tone === "red"} />
+        <Mini title="Pagado" value={money(b.manual)} />
       </div>
+      <MonthAmount monthName={MONTHS[Number(month.slice(5)) - 1]} amount={b.amount} usual={b.usual} custom={b.custom} onSave={(n) => void actions.setMonthAmount(b.id, month, n)} />
       <div style={{ ...muted, marginBottom: 10 }}>
         {[b.dueDay ? `Vence el día ${b.dueDay} de cada mes` : "Sin fecha de vencimiento", b.account ? `Se paga con ${b.account}` : null].filter(Boolean).join(" · ")}
         {!b.paid && due && due.tone !== "muted" ? <b style={{ color: toneColor(due.tone) }}> · {due.text}</b> : null}
@@ -502,7 +507,7 @@ function BillSheet({ bill, defaultKind, actions, onClose }: { bill: HouseBill | 
         ))}
       </div>
       <input className="ala-input" placeholder="Ej: Arriendo, Luz, Supermercado" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginBottom: 8 }} />
-      <AmountInput value={amount} onChange={setAmount} placeholder="$ al mes" />
+      <AmountInput value={amount} onChange={setAmount} placeholder="$ habitual al mes" />
       <div style={{ display: "flex", gap: 6, margin: "12px 0 4px" }}>
         <Chip on={kind === "fijo"} onClick={() => setKind("fijo")}>
           📌 Fija (se paga una vez)
@@ -562,13 +567,14 @@ function BillSheet({ bill, defaultKind, actions, onClose }: { bill: HouseBill | 
   );
 }
 
-function PaySheet({ bill, entries, nameOf, month, actions, onClose, onEdit }: { onEdit: () => void; bill: HouseBill; entries: HousePayment[]; nameOf: (id: string | null) => string; month: string; actions: HouseActions; onClose: () => void }) {
+function PaySheet({ bill, entries, nameOf, month, actions, onClose, onEdit }: { onEdit: () => void; bill: BillMonth; entries: HousePayment[]; nameOf: (id: string | null) => string; month: string; actions: HouseActions; onClose: () => void }) {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <Sheet title={`${bill.emoji} ${bill.name}`} onClose={onClose}>
       {bill.detail && <div style={{ ...muted, background: C.segBg, borderRadius: 10, padding: "8px 10px", marginBottom: 10 }}>{bill.detail}</div>}
+      <MonthAmount label="Tope" monthName={MONTHS[Number(month.slice(5)) - 1]} amount={bill.amount} usual={bill.usual} custom={bill.custom} onSave={(n) => void actions.setMonthAmount(bill.id, month, n)} />
       <div style={{ ...muted, marginBottom: 8 }}>¿Cuánto gastaron?</div>
       <AmountInput value={amount} onChange={setAmount} autoFocus big />
       <input className="ala-input" placeholder="Nota (opcional)" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} style={{ width: "100%", boxSizing: "border-box", margin: "8px 0 14px" }} />

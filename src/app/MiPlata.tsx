@@ -68,6 +68,51 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
+/** Monto de un gasto solo para un mes: “este mes llegó distinto”, sin cambiar el habitual. */
+export function MonthAmount({ monthName, amount, usual, custom, label: title = "Monto", onSave }: { monthName: string; amount: number; usual: number; custom: boolean; label?: string; onSave: (n: number | null) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [v, setV] = useState(String(amount));
+  return (
+    <div style={{ border: `1px solid ${custom ? C.gold : C.border}`, borderRadius: 12, padding: "10px 12px", marginBottom: 10 }}>
+      {!editing ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 12, color: C.textMuted, fontWeight: 700 }}>
+              {title} de {monthName}
+            </div>
+            <div style={{ fontWeight: 900, fontSize: 18 }}>{money(amount)}</div>
+            <div style={{ fontSize: 12, color: custom ? C.gold : C.textMuted, fontWeight: custom ? 700 : 400 }}>
+              {custom ? `Cambiado solo este mes · lo habitual es ${money(usual)}` : "Es lo habitual. Si este mes es distinto, cámbialo."}
+            </div>
+          </div>
+          <button className="ala-chip" onClick={() => { setV(String(amount)); setEditing(true); }} style={{ padding: "6px 10px" }}>
+            ✏️ Cambiar
+          </button>
+        </div>
+      ) : (
+        <>
+          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>¿Cuánto es en {monthName}?</div>
+          <AmountInput value={v} onChange={setV} autoFocus />
+          <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+            <button className="ala-btn-primary" disabled={!(parseAmount(v) >= 0) || !v.trim()} onClick={() => { const n = parseAmount(v); onSave(Math.round(n) === Math.round(usual) ? null : n); setEditing(false); }} style={{ flex: 1, padding: 10 }}>
+              Guardar solo para {monthName}
+            </button>
+            <button className="ala-btn-secondary" onClick={() => setEditing(false)} style={{ padding: "0 12px" }}>
+              Cancelar
+            </button>
+          </div>
+          <div style={{ fontSize: 11.5, color: C.textMuted, marginTop: 6 }}>Los demás meses siguen con {money(usual)}. Para cambiar lo habitual, usa “Editar”.</div>
+        </>
+      )}
+      {custom && !editing && (
+        <button className="ala-link" onClick={() => onSave(null)} style={{ fontSize: 12.5, marginTop: 6 }}>
+          Volver a lo habitual ({money(usual)})
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function AmountInput({ value, onChange, placeholder = "$0", autoFocus, big }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; big?: boolean }) {
   return (
     <input
@@ -491,7 +536,7 @@ function FixedForm({ f, data, actions, onClose }: { f: PersonalFixed | null; dat
       <input className="ala-input" placeholder="Ej: Teléfono, Peluquería, Netflix" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginBottom: 8 }} />
       <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
         <div style={{ flex: 1.3 }}>
-          <AmountInput value={amount} onChange={setAmount} placeholder="$ al mes" />
+          <AmountInput value={amount} onChange={setAmount} placeholder="$ habitual al mes" />
         </div>
         <input className="ala-input" inputMode="numeric" placeholder="Vence el día…" value={dueDay} onChange={(e) => setDueDay(e.target.value.replace(/\D/g, "").slice(0, 2))} style={{ flex: 1, width: 0 }} />
       </div>
@@ -538,6 +583,9 @@ function FixedDetailSheet(p: {
   onEdit: () => void;
   onDelete: () => void;
   onClose: () => void;
+  usual: number;
+  monthName: string;
+  onMonthAmount: (n: number | null) => void;
 }) {
   const [other, setOther] = useState("");
   const left = Math.max(0, p.f.amount - p.got);
@@ -546,14 +594,15 @@ function FixedDetailSheet(p: {
     <Sheet title={`${p.f.emoji ?? "📌"} ${p.f.name}`} onClose={p.onClose}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
         <div style={box}>
-          <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>Monto al mes</div>
-          <div style={{ fontWeight: 900, fontSize: 16 }}>{money(p.f.amount)}</div>
+          <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>Pagado</div>
+          <div style={{ fontWeight: 900, fontSize: 16 }}>{money(p.got)}</div>
         </div>
         <div style={box}>
           <div style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>{p.paid ? "Estado" : "Falta pagar"}</div>
           <div style={{ fontWeight: 900, fontSize: 16 }}>{p.paid ? "✓ Pagado" : money(left)}</div>
         </div>
       </div>
+      <MonthAmount monthName={p.monthName} amount={p.f.amount} usual={p.usual} custom={p.f.amount !== p.usual} onSave={p.onMonthAmount} />
       <div style={{ fontSize: 12.5, color: C.textMuted, marginBottom: 10 }}>
         {[p.f.dueDay ? `Vence el día ${p.f.dueDay} de cada mes` : "Sin fecha de vencimiento", p.accountName ? `Se paga con ${p.accountName}` : null, !p.paid && p.due ? p.due : null].filter(Boolean).join(" · ")}
       </div>
@@ -852,7 +901,9 @@ export function MiPlata({ userId }: { userId: string }) {
               (list as PersonalFixed[]).length ? (
                 <div key={title as string}>
                   <div style={{ ...label, fontSize: 11, margin: "12px 0 2px" }}>{title as string}</div>
-                  {(list as PersonalFixed[]).map((f) => {
+                  {(list as PersonalFixed[]).map((f0) => {
+                    const f = { ...f0, amount: s.fixedAmount.get(f0.id) ?? f0.amount };
+                    const custom = f.amount !== f0.amount;
                     const paid = s.fixedPaid.has(f.id);
                     const got = s.fixedPaidAmt.get(f.id) ?? 0;
                     const due = paid ? null : dueOf(f);
@@ -879,14 +930,17 @@ export function MiPlata({ userId }: { userId: string }) {
                           </div>
                           {f.detail && <div style={{ fontSize: 11.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.detail}</div>}
                         </button>
-                        <span style={{ fontWeight: 800, color: paid ? C.textMuted : C.text }}>{money(f.amount)}</span>
+                        <span style={{ display: "grid", justifyItems: "end" }}>
+                          <span style={{ fontWeight: 800, color: paid ? C.textMuted : C.text }}>{money(f.amount)}</span>
+                          {custom && <span style={{ fontSize: 11, color: C.gold, fontWeight: 700, whiteSpace: "nowrap" }}>habitual {money(f0.amount)}</span>}
+                        </span>
                       </div>
                     );
                   })}
                 </div>
               ) : null,
             )}
-            <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>Toca el círculo cuando lo pagues. Toca el nombre para ver el detalle, pagar otro monto o editarlo.</div>
+            <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>Toca el círculo cuando lo pagues. Toca el nombre para cambiar el monto de este mes (si llegó más o menos), ver el detalle o editarlo.</div>
           </>
         )}
       </Section>
@@ -1046,7 +1100,8 @@ export function MiPlata({ userId }: { userId: string }) {
       )}
       {fixedSheet && "edit" in fixedSheet && <FixedForm f={fixedSheet.edit} data={data} actions={actions} onClose={() => setFixedSheet(null)} />}
       {fixedSheet && "detail" in fixedSheet && (() => {
-        const f = data.fixed.find((x) => x.id === fixedSheet.detail.id) ?? fixedSheet.detail;
+        const base = data.fixed.find((x) => x.id === fixedSheet.detail.id) ?? fixedSheet.detail;
+        const f = { ...base, amount: s.fixedAmount.get(base.id) ?? base.amount };
         const got = s.fixedPaidAmt.get(f.id) ?? 0;
         const paid = s.fixedPaid.has(f.id);
         const pays = s.allMoves.filter((m) => m.fixedId === f.id && m.kind === "gasto");
@@ -1061,7 +1116,10 @@ export function MiPlata({ userId }: { userId: string }) {
             accountName={(() => { const a = data.accounts?.find((x) => x.id === f.accountId); return a ? accountLabel(a) : null; })()}
             onPay={(n) => { payFixed(f, n); setFixedSheet(null); }}
             onRemovePay={(id) => void actions.removeMove(id)}
-            onEdit={() => setFixedSheet({ edit: f })}
+            usual={base.amount}
+            monthName={MONTHS[month.getMonth()]}
+            onMonthAmount={(n) => void actions.setFixedMonth(base.id, monthKey(s.start), n)}
+            onEdit={() => setFixedSheet({ edit: base })}
             onDelete={() => { if (window.confirm(`¿Quitar ${f.name} de tus gastos fijos?`)) { void actions.removeFixed(f.id); setFixedSheet(null); } }}
             onClose={() => setFixedSheet(null)}
           />
