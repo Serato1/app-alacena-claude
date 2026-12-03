@@ -246,7 +246,7 @@ export type AlacenaData = {
   tracked: TrackedProduct[];
   pricePoints: PricePoint[];
   /** Intereses del hogar para las ofertas (null = aún no los elige). */
-  interests: { interests: string[]; keywords: string[]; country?: string | null } | null;
+  interests: { interests: string[]; keywords: string[]; country?: string | null; budget?: number | null } | null;
   /** Lo que el asistente recuerda del hogar. */
   memory: MemoryNote[];
 };

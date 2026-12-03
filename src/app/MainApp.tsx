@@ -244,8 +244,8 @@ export function MainApp({ householdId, session }: { householdId: string; session
     );
   else if (more === "gastos")
     content = (
-      <Page title="Gastos del mes" subtitle="Lo que compraron, sumado por mes y categoría." onBack={() => setMore(null)}>
-        <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} />
+      <Page title="Gastos" subtitle="Cuánto gastan, en qué, y cuánto pueden ahorrar." onBack={() => setMore(null)}>
+        <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
       </Page>
     );
   else if (more === "ia")
@@ -290,7 +290,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
             desc={data.memory.length ? `${data.memory.length} ${data.memory.length === 1 ? "dato" : "datos"} del hogar` : "Cuéntale al asistente sus gustos y preferencias"}
             onClick={() => setMore("memoria")}
           />
-          <MenuItem icon="💰" title="Gastos del mes" desc="Cuánto gastan y en qué" onClick={() => setMore("gastos")} />
+          <MenuItem icon="💰" title="Gastos y ahorro" desc="En qué se gasta, gastos hormiga y cuánto ahorrar" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
           <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
           <MenuItem icon="📋" title="Actividad del hogar" desc="Últimos movimientos" onClick={() => setMore("actividad")} />

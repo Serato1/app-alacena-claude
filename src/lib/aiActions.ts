@@ -1,4 +1,5 @@
 // Puente entre el asistente con IA y los datos del hogar.
+import { analyzeSpending } from "./spending";
 import { guessCategory, money, type AlacenaData } from "./alacena";
 import { analyze } from "./tracking";
 import { computeHabits, habitsSummary } from "./habits";
@@ -151,18 +152,23 @@ export function describeAction(a: AIAction): string {
 
 /** Resumen de gastos del mes (y comparación con el mismo período del mes anterior). */
 function spendingSummary(d: AlacenaData): string {
-  const now = new Date();
-  const startThis = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-  const startPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
-  const samePointPrev = startPrev + (Date.now() - startThis);
-  const sum = (from: number, to: number) => d.purchases.filter((p) => p.boughtAt >= from && p.boughtAt < to).reduce((a, p) => a + (p.total || p.price * p.qty || 0), 0);
-  const thisMonth = sum(startThis, Date.now() + 1);
-  const prevSame = sum(startPrev, samePointPrev);
   if (!d.purchases.length) return "(aún sin compras registradas)";
-  const byCat = new Map<string, number>();
-  for (const p of d.purchases.filter((x) => x.boughtAt >= startThis)) byCat.set(p.cat, (byCat.get(p.cat) ?? 0) + (p.total || 0));
-  const top = [...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c, v]) => `${c} ${money(v)}`);
-  return `este mes ${money(thisMonth)} (a esta altura del mes pasado: ${money(prevSame)})${top.length ? `; por categoría: ${top.join(", ")}` : ""}`;
+  const r = analyzeSpending(d.purchases, 0);
+  const m = (n: number) => money(Math.round(n));
+  const parts = [
+    `este mes ${m(r.total)} en ${r.count} compras (a esta altura del mes pasado: ${m(r.prevTotal)})`,
+    r.projected ? `proyección al cierre ${m(r.projected)}` : "",
+    d.interests?.budget ? `presupuesto mensual ${m(d.interests.budget)}` : "sin presupuesto definido",
+    r.byCat.length ? `por categoría: ${r.byCat.slice(0, 5).map((c) => `${c.cat} ${m(c.total)}`).join(", ")}` : "",
+    `necesario ${m(r.byNeed.necesario)}, gustos/antojos ${m(r.byNeed.prescindible)}, otros ${m(r.byNeed.otros)}`,
+    r.hormiga.length ? `gastos hormiga: ${r.hormiga.slice(0, 5).map((h) => `${h.name} ${h.times} veces = ${m(h.total)} (≈ ${m(h.perYear)}/año)`).join(", ")}` : "sin gastos hormiga",
+    r.saved ? `ahorraron ${m(r.saved)} comprando bajo su precio habitual` : "",
+    r.overpaid ? `pagaron ${m(r.overpaid)} sobre su precio habitual` : "",
+    r.tips.length ? `podrían ahorrar ≈ ${m(r.couldSave)}/mes: ${r.tips.slice(0, 4).map((t) => `${t.text} (+${m(t.amount)})`).join("; ")}` : "",
+    r.noPrice.length ? `${r.noPrice.length} compras sin precio (no suman)` : "",
+    r.avg3 ? `promedio de los últimos meses ${m(r.avg3)}` : "",
+  ];
+  return parts.filter(Boolean).join("; ");
 }
 
 /** Operación para deshacer un cambio hecho por el asistente. */

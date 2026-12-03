@@ -260,6 +260,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
                 interests: ((interests.data as { interests?: string[] }).interests ?? []).map(String),
                 keywords: ((interests.data as { keywords?: string[] }).keywords ?? []).map(String),
                 country: ((interests.data as { country?: string | null }).country ?? null) || null,
+                budget: Number((interests.data as { monthly_budget?: number | string | null }).monthly_budget) || null,
               }
             : null,
         memory: (memory.error ? [] : rows(memory)).map((e) => ({
@@ -449,11 +450,27 @@ export function useAlacena(profile: Profile | null, householdId: string) {
   // ---------- Intereses para ofertas ----------
   const saveInterests = async (interests: string[], keywords: string[]) => {
     const value = { interests: interests.slice(0, 30), keywords: keywords.map((k) => k.trim().slice(0, 40)).filter(Boolean).slice(0, 40) };
-    patch((d) => ({ ...d, interests: { ...value, country: d.interests?.country ?? null } }));
+    patch((d) => ({ ...d, interests: { ...value, country: d.interests?.country ?? null, budget: d.interests?.budget ?? null } }));
     await supabase
       .from("household_interests")
       .upsert({ household_id: hh, ...value, updated_by: who, updated_at: new Date().toISOString() })
       .throwOnError();
+  };
+
+  // ---------- Gastos ----------
+  const saveBudget = async (budget: number | null) => {
+    const value = budget && budget > 0 ? Math.round(budget) : null;
+    patch((d) => ({ ...d, interests: { interests: d.interests?.interests ?? [], keywords: d.interests?.keywords ?? [], country: d.interests?.country ?? null, budget: value } }));
+    await supabase
+      .from("household_interests")
+      .upsert({ household_id: hh, monthly_budget: value, updated_by: who, updated_at: new Date().toISOString() })
+      .throwOnError();
+  };
+  /** Ponerle precio a una compra que quedó sin precio (la fecha se conserva). */
+  const setPurchasePrice = async (id: string, price: number) => {
+    const p = Math.max(0, Math.round(price * 100) / 100);
+    patch((d) => ({ ...d, purchases: d.purchases.map((x) => (x.id === id ? { ...x, price: p, total: Math.round(p * x.qty) } : x)) }));
+    await supabase.from("purchases").update({ price: p }).eq("id", id).eq("household_id", hh).throwOnError();
   };
 
   // ---------- Recordatorios ----------
@@ -740,6 +757,8 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       toggleReminder: safe(toggleReminder),
       removeReminder: safe(removeReminder),
       removePurchase: safe(removePurchase),
+      saveBudget: safe(saveBudget),
+      setPurchasePrice: safe(setPurchasePrice),
       addStorePrice: safe(addStorePrice),
       trackProduct: safe(trackProduct),
       saveInterests: safe(saveInterests),
