@@ -20,6 +20,7 @@ const Mascotas = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Mas
 const Deseos = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Deseos })));
 const Actividad = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Actividad })));
 const Assistant = lazy(() => import("./Assistant").then((m) => ({ default: m.Assistant })));
+const SecuritySettings = lazy(() => import("../auth/AppLock").then((m) => ({ default: m.SecuritySettings })));
 const Guia = lazy(() => import("./Guia").then((m) => ({ default: m.Guia })));
 const CasaPlata = lazy(() => import("./CasaPlata").then((m) => ({ default: m.CasaPlata })));
 const Gastos = lazy(() => import("./Extras").then((m) => ({ default: m.Gastos })));
@@ -41,6 +42,7 @@ import { activeCountry, detectCountryOnline, detectedCountry, setActiveCountry }
 import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
 import type { GuideTopicId } from "./Guia";
+import { getLock } from "../lib/applock";
 
 function HowItWorks({ onClick, text = "¿Cómo funciona esto?" }: { onClick: () => void; text?: string }) {
   return (
@@ -53,7 +55,7 @@ function HowItWorks({ onClick, text = "¿Cómo funciona esto?" }: { onClick: () 
 }
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "plata" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata" | "guia";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata" | "guia" | "seguridad";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -64,6 +66,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde" | "ofertas" | "seguimiento">("buscar");
+  const lockOn = more === null && tab === "mas" ? !!getLock(session.user.id) : false;
   const [guideTopic, setGuideTopic] = useState<GuideTopicId | null>(null);
   const openGuide = (t: GuideTopicId | null = null) => {
     setGuideTopic(t);
@@ -329,6 +332,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <HowItWorks text="Ver de nuevo el recorrido de bienvenida" onClick={() => setTour(true)} />
       </Page>
     );
+  else if (more === "seguridad")
+    content = (
+      <Page title="🔐 Bloqueo de la app" subtitle="Que Kasa pida Face ID, huella o un PIN para abrirse en este dispositivo." onBack={() => setMore(null)}>
+        <SecuritySettings userId={session.user.id} />
+      </Page>
+    );
   else if (more === "mascotas")
     content = (
       <Page title="Mascotas" subtitle="Cuánta comida les queda y para cuántos días." onBack={() => setMore(null)}>
@@ -392,6 +401,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <MenuGroup>
           <MenuItem icon="🎓" title="Recorrido de bienvenida" desc="Verlo de nuevo" onClick={() => setTour(true)} />
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
+          <MenuItem icon="🔐" title="Bloqueo de la app" desc={lockOn ? "Activado en este dispositivo" : "Face ID, huella o PIN para abrir Kasa"} onClick={() => setMore("seguridad")} />
           <NotifyButton />
           <ThemeRow />
           <MenuItem icon={<Avatar value={profile?.avatar} size={26} />} title="Mi perfil" desc={`${profile?.name ?? ""} · ${ui.email}`} onClick={() => setEditingProfile(true)} />

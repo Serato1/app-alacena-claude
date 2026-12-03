@@ -87,6 +87,10 @@ export function Privacidad() {
               cuando quieras y deja de funcionar al instante.
             </>,
             <>
+              <b>Bloqueo con Face ID, huella o PIN (opcional).</b> Si lo activas, la verificación la hace tu dispositivo: tu rostro o huella
+              nunca se envían a Kasa. El PIN se guarda cifrado solo en ese dispositivo.
+            </>,
+            <>
               <b>Copias de seguridad.</b> Una vez por semana se guarda una copia privada de los datos de los hogares (se conservan 8 semanas) para
               poder recuperarlos ante un problema.
             </>,

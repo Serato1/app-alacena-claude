@@ -4,7 +4,9 @@ import { ArrowRight, Mail, ShieldCheck } from "lucide-react";
 import { supabase, supabaseConfigured } from "../lib/supabase";
 import { errorMessage } from "../lib/alacena";
 import { Logo } from "../components/Logo";
-import { HouseholdGate } from "./HouseholdGate";
+import { HouseholdGate, clearLocalHouseholdData } from "./HouseholdGate";
+import { AppLock } from "./AppLock";
+import { saveLock } from "../lib/applock";
 import { TURNSTILE_SITE_KEY, formatWait, loadTurnstile, looksLikeBot, recordAttempt, waitMs } from "./loginGuard";
 
 type Render = (householdId: string, session: Session) => ReactNode;
@@ -71,9 +73,18 @@ export function AuthGate({ children }: { children: Render }) {
   }
   if (!session) return <Login initialError={error} />;
   return (
-    <HouseholdGate session={session} key={session.user.id}>
-      {children}
-    </HouseholdGate>
+    <AppLock
+      userId={session.user.id}
+      key={`lock:${session.user.id}`}
+      onSignOut={() => {
+        saveLock(session.user.id, null);
+        void supabase.auth.signOut().finally(() => clearLocalHouseholdData());
+      }}
+    >
+      <HouseholdGate session={session} key={session.user.id}>
+        {children}
+      </HouseholdGate>
+    </AppLock>
   );
 }
 

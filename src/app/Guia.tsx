@@ -16,7 +16,8 @@ export type GuideTopicId =
   | "asistente"
   | "extras"
   | "ajustes"
-  | "privacidad";
+  | "privacidad"
+  | "bloqueo";
 
 type Topic = { id: GuideTopicId; emoji: string; title: string; summary: string; where: string; body: ReactNode };
 
@@ -316,10 +317,32 @@ const TOPICS: Topic[] = [
           <b>🔔 Notificaciones</b>: actívalas en Más para recibir los recordatorios y avisos de Kasa en tu celular.
         </p>
         <p>
-          <b>Tema</b>: claro u oscuro. <b>Sonidos</b>: puedes apagarlos.
+          <b>Tema</b>: claro, oscuro o automático. <b>Sonidos</b>: puedes apagarlos.
         </p>
         <H>Instalar en el celular</H>
         <p>iPhone: en Safari toca Compartir → “Agregar a pantalla de inicio”. Android: en Chrome toca ⋮ → “Instalar app”. Así se abre como una app y funciona sin señal.</p>
+      </>
+    ),
+  },
+  {
+    id: "bloqueo",
+    emoji: "🔐",
+    title: "Bloqueo con Face ID, huella o PIN",
+    summary: "Que Kasa pida desbloqueo para abrirse en tu celular o computador.",
+    where: "Más → 🔐 Bloqueo de la app",
+    body: (
+      <>
+        <p>Así, aunque alguien tome tu celular desbloqueado, no puede abrir Kasa. Se activa <b>en cada dispositivo</b> por separado (tu celular, tu computador…).</p>
+        <Steps
+          items={[
+            "Ve a Más → 🔐 Bloqueo de la app.",
+            "Toca “Usar Face ID / huella” (en computador, Windows Hello o Touch ID) y confirma. Si tu dispositivo no tiene, elige “Usar un PIN de Kasa”.",
+            "Recomendado: agrega un PIN de respaldo por si Face ID o la huella fallan.",
+            "Elige cuándo pedirlo al volver: apenas sales, o después de 1, 5 o 15 minutos. Al abrir Kasa desde cero siempre se pide.",
+          ]}
+        />
+        <Tip>Tu rostro o huella nunca salen del dispositivo: Kasa solo recibe la confirmación. Si te equivocas 10 veces con el PIN, se cierra la sesión en ese dispositivo (tus datos no se pierden).</Tip>
+        <p>¿Olvidaste el PIN? En la pantalla de bloqueo toca “¿No puedes entrar? Cerrar sesión” y vuelve a entrar con tu correo.</p>
       </>
     ),
   },

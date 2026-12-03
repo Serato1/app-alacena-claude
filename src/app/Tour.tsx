@@ -72,7 +72,7 @@ export function Tour({ onClose, name, onGuide }: { onClose: () => void; name: st
       emoji: "📖",
       title: "¿Dudas? Está todo en la Guía",
       text: "Cada función de Kasa está explicada paso a paso en la Guía. Puedes volver a leerla cuando quieras.",
-      tip: "Está en Más → 📖 Guía de Kasa, y en el “¿Cómo funciona?” de cada sección.",
+      tip: "Está en Más → 📖 Guía de Kasa. Y en Más → 🔐 Bloqueo de la app puedes protegerla con Face ID, huella o PIN.",
       bg: "linear-gradient(160deg, #0ea5e9, #075985)",
     },
   ];
