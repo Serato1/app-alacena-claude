@@ -247,7 +247,10 @@ export type AlacenaData = {
   pricePoints: PricePoint[];
   /** Intereses del hogar para las ofertas (null = aún no los elige). */
   interests: { interests: string[]; keywords: string[]; country?: string | null } | null;
+  /** Lo que el asistente recuerda del hogar. */
+  memory: MemoryNote[];
 };
+export type MemoryNote = { id: string; text: string; addedBy: string | null; createdAt: number };
 /** Producto al que el hogar le sigue el precio. hints: datos previos de Knasta (precio anterior y más bajo reciente). */
 export type TrackedProduct = {
   id: string;
@@ -270,7 +273,7 @@ export type TrackedProduct = {
 export type PricePoint = { id: string; trackedId: string; price: number; listPrice: number | null; seenAt: number };
 /** Precio anotado a mano por alguien del hogar (tiendas sin web: 58 Market, Mass, feria...). */
 export type StorePrice = { id: string; store: string; product: string; price: number; notedBy: string | null; notedAt: number };
-export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [], purchases: [], storePrices: [], tracked: [], pricePoints: [], interests: null };
+export const EMPTY_DATA: AlacenaData = { pantry: [], shopping: [], butcher: [], wishlist: [], pets: [], activity: [], reminders: [], purchases: [], storePrices: [], tracked: [], pricePoints: [], interests: null, memory: [] };
 
 /** Días que faltan para una fecha YYYY-MM-DD (negativo si ya pasó). */
 export function daysUntil(date: string | null): number | null {

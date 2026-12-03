@@ -1372,3 +1372,29 @@ a {
   border-radius: 14px;
   background: var(--c-goldSoft);
 }
+
+/* ---------------------------------------------------------------- Asistente: tarjetas y escritura */
+.ala-chat-cards {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 8px;
+  padding-bottom: 4px;
+  max-width: calc(100vw - 48px);
+}
+.ala-chat-card {
+  flex-shrink: 0;
+  width: 168px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--c-border);
+  background: var(--c-card);
+  box-shadow: var(--shadow);
+}
+.ala-caret {
+  display: inline-block;
+  margin-left: 1px;
+  animation: ala-blink 0.9s steps(2) infinite;
+  opacity: 0.7;
+}
+@keyframes ala-blink { 50% { opacity: 0; } }

@@ -33,6 +33,10 @@ export async function POST(req: Request): Promise<Response> {
       now: String(body?.now ?? new Date().toISOString()).slice(0, 60),
       audio,
       country: typeof body?.country === "string" ? body.country.slice(0, 60) : undefined,
+      image:
+        body?.image && typeof body.image.data === "string" && /^image\/(jpeg|png|webp)$/i.test(String(body.image.mimeType)) && body.image.data.length < 4_000_000
+          ? { mimeType: String(body.image.mimeType).toLowerCase(), data: body.image.data }
+          : undefined,
       lookupResults: typeof body?.lookupResults === "string" && body.lookupResults.trim() ? body.lookupResults.slice(0, 8000) : undefined,
     });
     return json(out);

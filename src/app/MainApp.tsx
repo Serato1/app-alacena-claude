@@ -23,7 +23,7 @@ import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -195,6 +195,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <Ofertas data={data} actions={actions} />
       </Page>
     );
+  else if (more === "memoria")
+    content = (
+      <Page title="Lo que Kasa recuerda" subtitle="Datos de tu hogar que el asistente usa para ayudarte mejor." onBack={() => setMore(null)}>
+        <MemoryList data={data} actions={actions} />
+      </Page>
+    );
   else if (more === "seguimiento")
     content = (
       <Page title="Seguimiento de precios" subtitle="Te avisamos cuando bajan y si conviene comprar." onBack={() => setMore(null)}>
@@ -260,6 +266,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
             title="Seguimiento de precios"
             desc={data.tracked.length ? `${data.tracked.length} ${data.tracked.length === 1 ? "producto" : "productos"} · ¿sube o baja?` : "Sigue un producto y te avisamos si baja"}
             onClick={() => setMore("seguimiento")}
+          />
+          <MenuItem
+            icon="🧠"
+            title="Lo que Kasa recuerda"
+            desc={data.memory.length ? `${data.memory.length} ${data.memory.length === 1 ? "dato" : "datos"} del hogar` : "Cuéntale al asistente sus gustos y preferencias"}
+            onClick={() => setMore("memoria")}
           />
           <MenuItem icon="💰" title="Gastos del mes" desc="Cuánto gastan y en qué" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
@@ -350,7 +362,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
       {tour && !editingProfile && <Tour name={profile?.name ?? null} onClose={() => setTour(false)} />}
-      {assistant && <Assistant data={data} actions={actions} initialAsk={assistant.ask} onClose={() => setAssistant(false)} />}
+      {assistant && <Assistant data={data} actions={actions} initialAsk={assistant.ask} userName={profile?.name ?? null} onClose={() => setAssistant(false)} />}
       {homeMenu && (
         <div className="ala-sheet-backdrop" onClick={() => setHomeMenu(false)}>
           <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Elegir hogar">
@@ -631,3 +643,62 @@ function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; count
   );
 }
 
+
+function MemoryList({ data, actions }: { data: ReturnType<typeof useAlacena>["data"]; actions: ReturnType<typeof useAlacena>["actions"] }) {
+  const [text, setText] = useState("");
+  return (
+    <div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!text.trim()) return;
+          play("add");
+          void actions.addMemory(text);
+          setText("");
+        }}
+        style={{ display: "flex", gap: 8, marginBottom: 12 }}
+      >
+        <input
+          className="ala-input"
+          placeholder="Ej: somos vegetarianos, preferimos Líder…"
+          aria-label="Algo para que Kasa recuerde"
+          value={text}
+          maxLength={300}
+          onChange={(e) => setText(e.target.value)}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        <button type="submit" className="ala-press" style={{ border: "none", background: C.green, color: "#fff", borderRadius: 12, padding: "0 14px", fontWeight: 800, cursor: "pointer" }}>
+          Guardar
+        </button>
+      </form>
+      {data.memory.length === 0 ? (
+        <div className="ala-menu-group" style={{ padding: 16, fontSize: 14, color: C.textMuted, lineHeight: 1.5 }}>
+          Aún no recuerdo nada de tu hogar. Cuéntale al asistente cosas como “somos 4 en casa”, “mi hijo es alérgico al maní” o “compramos en Líder” y las usará
+          para recomendarte mejor.
+        </div>
+      ) : (
+        <div className="ala-menu-group">
+          {[...data.memory].reverse().map((m) => (
+            <div key={m.id} className="ala-menu-row" style={{ cursor: "default" }}>
+              <span className="ala-menu-icon">🧠</span>
+              <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                <span style={{ display: "block", fontSize: 14.5, color: C.text }}>{m.text}</span>
+                <span style={{ display: "block", fontSize: 12, color: C.textMuted }}>{m.addedBy ? `Lo contó ${m.addedBy}` : ""}</span>
+              </span>
+              <button
+                onClick={() => {
+                  play("tap");
+                  void actions.removeMemory(m.id);
+                }}
+                aria-label={`Olvidar: ${m.text}`}
+                style={{ border: "none", background: "none", color: C.red, fontSize: 18, cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

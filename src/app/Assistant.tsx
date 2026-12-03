@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { C, money, type AlacenaData } from "../lib/alacena";
+import { C, guessCategory, money, type AlacenaData } from "../lib/alacena";
 import type { Actions } from "../lib/useAlacena";
 import { HELP, findByName, haveAnswer, parseIntent, suggestions, totalAnswer, type ParsedItem } from "../lib/assistant";
 import { buildContext, countryLabel, describeAction, localNowISO, runActions, runUndo, type AIAction, type UndoOp } from "../lib/aiActions";
@@ -7,11 +7,30 @@ import { fetchOffers, isForYou, offerInterests } from "./Ofertas";
 import { relevance } from "../../shared/text";
 import { classify } from "../../shared/interests";
 import { unitPrice } from "../../shared/units";
-import { authHeaders, buscarPrecios } from "../lib/api";
+import { authHeaders, buscarPrecios, compararSupermercados, type Quote } from "../lib/api";
+import { useHouseholdId } from "../auth/household";
+import { computeHabits } from "../lib/habits";
+import { analyze } from "../lib/tracking";
+import { daysUntil } from "../lib/alacena";
+import { activeCountry } from "../lib/country";
+import { FollowButton, trackFromQuote } from "./Seguimiento";
 import { play, vibrate } from "../lib/sound";
 
-type Msg = { from: "user" | "bot"; text: string; chips?: string[]; undo?: UndoOp[]; undone?: boolean };
-type Lookup = { kind: "prices" | "offers"; query: string };
+type Msg = {
+  from: "user" | "bot";
+  text: string;
+  chips?: string[];
+  undo?: UndoOp[];
+  undone?: boolean;
+  /** Tarjetas de productos (de una búsqueda de precios) con botones para actuar. */
+  cards?: Quote[];
+  /** Miniatura de la foto enviada. */
+  image?: string;
+  /** Cambios que borran algo: esperan confirmación. */
+  confirm?: { actions: AIAction[]; reply: string; userText: string; suggestions?: string[]; state?: "ok" | "no" };
+  at?: number;
+};
+type Lookup = { kind: "prices" | "offers" | "compare"; query: string };
 type AIOut = { reply: string; transcript?: string; actions: AIAction[]; lookups?: Lookup[]; suggestions?: string[] };
 type AIStatus = { ai: boolean; voice: boolean } | null;
 
@@ -42,6 +61,88 @@ const blobToBase64 = (b: Blob) =>
     r.readAsDataURL(b);
   });
 
+/** Resumen del día al abrir el asistente: lo importante del hogar, calculado al instante. */
+function dailyBrief(d: AlacenaData, name: string | null): string {
+  const h = new Date().getHours();
+  const hello = `${h < 12 ? "¡Buenos días" : h < 20 ? "¡Buenas tardes" : "¡Buenas noches"}${name ? `, ${name}` : ""}!`;
+  const lines: string[] = [];
+  const due = computeHabits(d).due.slice(0, 4).map((x) => x.name);
+  if (due.length) lines.push(`🛒 Según tus hábitos, ya toca comprar: ${due.join(", ")}.`);
+  const exp = d.pantry.filter((p) => p.qty > 0 && p.expiresOn && (daysUntil(p.expiresOn) ?? 99) <= 2 && (daysUntil(p.expiresOn) ?? -9) >= 0).map((p) => p.name);
+  if (exp.length) lines.push(`🥫 Vence pronto: ${exp.slice(0, 3).join(", ")}.`);
+  for (const t of d.tracked) {
+    const a = analyze(t, d.pricePoints);
+    if (a.verdict === "comprar") {
+      lines.push(`📉 ${t.name.split(" ").slice(0, 4).join(" ")}: ${a.title.toLowerCase()} (${a.current != null ? money(a.current) : ""}).`);
+      break;
+    }
+  }
+  const today = new Date().toDateString();
+  const rem = d.reminders.filter((r) => !r.done && r.dueAt && new Date(r.dueAt).toDateString() === today);
+  if (rem.length) lines.push(`⏰ Hoy: ${rem.map((r) => r.text).slice(0, 2).join(" · ")}.`);
+  if (d.shopping.length) lines.push(`🧾 Tienes ${d.shopping.length} ${d.shopping.length === 1 ? "producto" : "productos"} en la lista.`);
+  if (!lines.length) return `${hello} Soy Kasa, el cerebro de tu hogar ✨ Pregúntame precios, ofertas o qué cocinar; mándame una foto de tu boleta o de tu refri, o cuéntame algo para recordarlo.`;
+  return `${hello} Esto es lo importante hoy:\n${lines.map((l) => `• ${l}`).join("\n")}\n\n¿En qué te ayudo?`;
+}
+
+/** Achica la foto (máx. 1280 px, JPEG) para enviarla rápido a la IA. */
+async function compressImage(file: File): Promise<{ mimeType: string; data: string; thumb: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = url;
+    });
+    const draw = (max: number, q: number) => {
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", q);
+    };
+    const full = draw(1280, 0.8);
+    return { mimeType: "image/jpeg", data: full.split(",")[1] ?? "", thumb: draw(320, 0.7) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Muestra la respuesta como si se escribiera (rápido; se puede tocar para verla completa). */
+function Typewriter({ text, onDone, onStep }: { text: string; onDone: () => void; onStep: () => void }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || text.length < 12) {
+      setN(text.length);
+      onDone();
+      return;
+    }
+    const step = Math.max(2, Math.ceil(text.length / 60));
+    const t = window.setInterval(() => {
+      setN((x) => {
+        const v = Math.min(text.length, x + step);
+        if (v >= text.length) {
+          window.clearInterval(t);
+          window.setTimeout(onDone, 0);
+        }
+        return v;
+      });
+      onStep();
+    }, 16);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+  return (
+    <span onClick={() => setN(text.length)}>
+      {text.slice(0, n)}
+      {n < text.length && <span className="ala-caret">▍</span>}
+    </span>
+  );
+}
+
 /** Primeras sugerencias según lo que hay en el hogar. */
 function openingChips(d: AlacenaData): string[] {
   const chips: string[] = [];
@@ -54,14 +155,45 @@ function openingChips(d: AlacenaData): string[] {
   return chips.slice(0, 4);
 }
 
-export function Assistant({ data, actions, onClose, initialAsk }: { data: AlacenaData; actions: Actions; onClose: () => void; initialAsk?: string }) {
-  const [msgs, setMsgs] = useState<Msg[]>([
-    {
-      from: "bot",
-      text: "¡Hola! Soy tu asistente de Kasa ✨ Pregúntame precios, ofertas o qué cocinar, o pídeme cambios en tus listas. Escribe o toca 🎤.",
-      chips: openingChips(data),
-    },
-  ]);
+export function Assistant({
+  data,
+  actions,
+  onClose,
+  initialAsk,
+  userName,
+}: {
+  data: AlacenaData;
+  actions: Actions;
+  onClose: () => void;
+  initialAsk?: string;
+  userName?: string | null;
+}) {
+  const householdId = useHouseholdId();
+  const chatKey = `kasa-chat:${householdId}`;
+  // La conversación se recuerda en este teléfono; cada día empieza con un resumen nuevo.
+  const [msgs, setMsgs] = useState<Msg[]>(() => {
+    const brief: Msg = { from: "bot", text: dailyBrief(data, userName ?? null), chips: openingChips(data), at: Date.now() };
+    try {
+      const saved = JSON.parse(localStorage.getItem(chatKey) ?? "[]") as Msg[];
+      if (Array.isArray(saved) && saved.length) {
+        const last = saved[saved.length - 1]?.at ?? 0;
+        const sameDay = new Date(last).toDateString() === new Date().toDateString();
+        return sameDay ? saved : [...saved.slice(-10), brief];
+      }
+    } catch {
+      /* sin historial */
+    }
+    return [brief];
+  });
+  const [speakOn, setSpeakOn] = useState(() => {
+    try {
+      return localStorage.getItem("kasa-voz-respuestas") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [typingIdx, setTypingIdx] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -93,20 +225,70 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
     };
   }, []);
 
-  const say = (m: Msg) => setMsgs((x) => [...x, m]);
+  const say = (m: Msg) => {
+    if (m.from === "bot") {
+      setTypingIdx(msgsRef.current.length);
+      if (speakOnRef.current) speak(m.text);
+    }
+    setMsgs((x) => [...x, { ...m, at: Date.now() }]);
+  };
+  const speakOnRef = useRef(speakOn);
+  speakOnRef.current = speakOn;
+
+  // Guarda la conversación (sin fotos) para retomarla después.
+  useEffect(() => {
+    try {
+      localStorage.setItem(chatKey, JSON.stringify(msgs.slice(-40).map((m) => ({ ...m, image: undefined, confirm: m.confirm ? { ...m.confirm, state: m.confirm.state ?? "no" } : undefined }))));
+    } catch {
+      /* sin almacenamiento */
+    }
+  }, [msgs, chatKey]);
+
+  /** Lee la respuesta en voz alta (útil en el súper, con las manos ocupadas). */
+  function speak(t: string) {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      synth.cancel();
+      const clean = t
+        .replace(/\p{Extended_Pictographic}/gu, "")
+        .replace(/•/g, ",")
+        .replace(/\n+/g, ". ")
+        .slice(0, 600);
+      const u = new SpeechSynthesisUtterance(clean);
+      u.lang = activeCountry().locale;
+      u.rate = 1.05;
+      synth.speak(u);
+    } catch {
+      /* el teléfono no permite voz */
+    }
+  }
 
   // ------------------------------------------------ Con IA
   // Motivo por el que la IA no respondió la última vez (para explicarlo en modo básico).
   const aiFailRef = useRef<"sin_ia" | "red" | "sesion" | "limite" | "error" | null>(null);
 
   /** Una vuelta al servidor de IA. Devuelve la respuesta, o null si no se pudo (y por qué en aiFailRef). */
-  async function callAI(history: Array<{ role: string; text: string }>, audio?: { mimeType: string; data: string }, lookupResults?: string): Promise<AIOut | null> {
+  async function callAI(
+    history: Array<{ role: string; text: string }>,
+    audio?: { mimeType: string; data: string },
+    lookupResults?: string,
+    image?: { mimeType: string; data: string },
+  ): Promise<AIOut | null> {
     let res: Response;
     try {
       res = await fetch("/api/asistente", {
         method: "POST",
         headers: { "content-type": "application/json", ...(await authHeaders()) },
-        body: JSON.stringify({ messages: history, context: buildContext(dataRef.current), now: localNowISO(), audio, country: countryLabel(), lookupResults }),
+        body: JSON.stringify({
+          messages: history,
+          context: `Nombre de quien habla: ${userName || "(sin nombre)"}\n${buildContext(dataRef.current)}`,
+          now: localNowISO(),
+          audio,
+          image,
+          country: countryLabel(),
+          lookupResults,
+        }),
       });
     } catch {
       aiFailRef.current = "red";
@@ -136,12 +318,22 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
   }
 
   /** Consulta datos reales que pidió la IA (precios en vivo y ofertas) y los resume en texto. */
-  async function runLookups(list: Lookup[]): Promise<string> {
+  async function runLookups(list: Lookup[], cards: Quote[]): Promise<string> {
     const parts = await Promise.all(
       list.map(async (l) => {
+        if (l.kind === "compare") {
+          setBusyText("🧾 Comparando tu lista en los supermercados…");
+          const items = dataRef.current.shopping.map((i) => ({ name: i.name, qty: i.qty }));
+          if (!items.length) return "La lista de compras está vacía.";
+          const r = await compararSupermercados({ items, comuna: null, store: null, sucursal: null, force: false }).catch(() => null);
+          if (!r || !r.stores.length) return "No se pudo comparar la lista ahora.";
+          const lines = r.stores.slice(0, 5).map((st) => `• ${st.store}: ${money(st.totalWithFallback)} (encontró ${st.found} de ${items.length}; más barato en ${st.cheapestCount})`);
+          return `Comparación de la lista (${items.length} productos):\n${lines.join("\n")}\nRecomendado: ${r.recommended ?? "-"}; ahorro posible: ${money(r.savings)}.`;
+        }
         if (l.kind === "prices") {
           setBusyText(`🔎 Buscando precios de “${l.query}”…`);
           const r = await buscarPrecios(l.query).catch(() => null);
+          cards.push(...(r?.quotes ?? []).slice(0, 4));
           const lines = (r?.quotes ?? []).slice(0, 8).map((x) => {
             const up = unitPrice(x.price, x.productName);
             return `• ${x.store}: ${x.productName} — ${money(x.price)}${up ? ` (${up.label})` : ""}${x.listPrice ? ` (antes ${money(x.listPrice)}, en oferta)` : ""}${x.promo ? ` [${x.promo}]` : ""}`;
@@ -166,12 +358,13 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
     return parts.join("\n\n");
   }
 
-  async function askAI(q: string, audio?: { mimeType: string; data: string }): Promise<boolean> {
+  async function askAI(q: string, audio?: { mimeType: string; data: string }, image?: { mimeType: string; data: string }): Promise<boolean> {
     const history = [...msgsRef.current, { from: "user" as const, text: q }]
       .slice(-12)
       .map((m) => ({ role: m.from === "user" ? "user" : "assistant", text: m.text }));
     setBusyText("Pensando…");
-    let out = await callAI(history, audio);
+    if (image) setBusyText("👀 Mirando la foto…");
+    let out = await callAI(history, audio, undefined, image);
     if (!out) return false;
     if (audio && out.transcript) {
       const t = out.transcript;
@@ -188,8 +381,9 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
       history[history.length - 1] = { role: "user", text: t };
     }
     // Modo agente: si la IA pide datos reales, se consultan en vivo y se le devuelven para la respuesta final.
+    const cards: Quote[] = [];
     if (out.lookups?.length) {
-      const results = await runLookups(out.lookups);
+      const results = await runLookups(out.lookups, cards);
       setBusyText("✍️ Preparando la respuesta…");
       const final = await callAI(history, undefined, results);
       if (!final) {
@@ -199,6 +393,26 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
       out = { ...final, transcript: out.transcript };
     }
     const userText = out.transcript || q;
+    // Si la IA quiere borrar algo, primero se confirma.
+    const destructive = (out.actions ?? []).filter((a) => /^remove_/.test(a.type) || a.type === "forget");
+    if (destructive.length) {
+      say({
+        from: "bot",
+        text: `Antes de hacerlo, confirma por favor:\n${(out.actions ?? [])
+          .map((a) => describeAction(a).replace("Quitado de", "Quitar de").replace("Olvidado:", "Olvidar:").replace("Recordatorio borrado:", "Borrar recordatorio:"))
+          .filter(Boolean)
+          .join("\n")}`,
+        confirm: { actions: out.actions, reply: out.reply, userText, suggestions: out.suggestions },
+      });
+      return true;
+    }
+    await applyAndSay(out.actions ?? [], out.reply, userText, out.suggestions, cards);
+    return true;
+  }
+
+  /** Ejecuta los cambios y muestra la respuesta con lo que se hizo. */
+  async function applyAndSay(acts: AIAction[], reply: string, userText: string, suggestions?: string[], cards: Quote[] = []) {
+    const out = { actions: acts, reply, suggestions };
     const undo: UndoOp[] = [];
     const problems = out.actions?.length ? await runActions(out.actions, dataRef.current, actions, userText, undo) : [];
     if (out.actions?.length) {
@@ -223,8 +437,8 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
         (problems.length ? `\n(Ojo: ${problems.join("; ")}.)` : ""),
       chips: out.suggestions?.length ? out.suggestions : undefined,
       undo: undo.length ? undo : undefined,
+      cards: cards.length ? cards : undefined,
     });
-    return true;
   }
 
   // ------------------------------------------------ Modo básico (sin IA)
@@ -384,17 +598,21 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
   }
 
   const handleRef = useRef<(q: string) => Promise<void>>(async () => undefined);
-  async function handle(input: string, audio?: { mimeType: string; data: string }) {
-    const q = input.trim();
+  async function handle(input: string, audio?: { mimeType: string; data: string }, image?: { mimeType: string; data: string; thumb: string }) {
+    const q = input.trim() || (image ? "Mira esta foto y ayúdame" : "");
     if (!q && !audio) return;
-    say({ from: "user", text: audio ? "🎤 Nota de voz…" : q });
+    say({ from: "user", text: audio ? "🎤 Nota de voz…" : image ? `📷 ${input.trim() || "Foto"}` : q, image: image?.thumb });
     setText("");
     setBusy(true);
     try {
       // Siempre se intenta primero con la IA; solo si el servidor confirma que no hay IA se omite.
       if (status?.ai !== false || aiFailRef.current !== "sin_ia") {
-        const ok = await askAI(q, audio);
+        const ok = await askAI(q, audio, image ? { mimeType: image.mimeType, data: image.data } : undefined);
         if (ok) return;
+      }
+      if (image) {
+        say({ from: "bot", text: "No pude revisar la foto ahora. Intenta de nuevo en un momento." });
+        return;
       }
       if (audio) {
         say({ from: "bot", text: "No pude escuchar la nota de voz ahora. Escríbemelo, por favor." });
@@ -498,6 +716,37 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
               {status === null ? "Conectando…" : status.ai ? "Con IA · entiende lo que le digas" : "Modo básico · órdenes simples"}
             </div>
           </div>
+          <button
+            onClick={() => {
+              const v = !speakOn;
+              setSpeakOn(v);
+              try {
+                localStorage.setItem("kasa-voz-respuestas", v ? "1" : "0");
+              } catch {
+                /* sin almacenamiento */
+              }
+              if (!v) window.speechSynthesis?.cancel();
+              play("tap");
+            }}
+            aria-label={speakOn ? "No leer respuestas en voz alta" : "Leer respuestas en voz alta"}
+            title={speakOn ? "Respuestas en voz alta: activado" : "Leer respuestas en voz alta"}
+            className="ala-icon-btn"
+            style={{ opacity: speakOn ? 1 : 0.6 }}
+          >
+            {speakOn ? "🔊" : "🔈"}
+          </button>
+          <button
+            onClick={() => {
+              play("tap");
+              window.speechSynthesis?.cancel();
+              setMsgs([{ from: "bot", text: dailyBrief(dataRef.current, userName ?? null), chips: openingChips(dataRef.current), at: Date.now() }]);
+            }}
+            aria-label="Nueva conversación"
+            title="Nueva conversación"
+            className="ala-icon-btn"
+          >
+            🧹
+          </button>
           <button onClick={onClose} aria-label="Cerrar" className="ala-icon-btn">
             ✕
           </button>
@@ -519,8 +768,72 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
                   border: m.from === "bot" ? `1px solid ${C.border}` : "none",
                 }}
               >
-                {m.text}
+                {m.image && <img src={m.image} alt="Foto enviada" style={{ display: "block", maxWidth: 180, borderRadius: 12, marginBottom: 6 }} />}
+                {m.from === "bot" && i === typingIdx ? <Typewriter text={m.text} onDone={() => setTypingIdx(null)} onStep={() => endRef.current?.scrollIntoView({ block: "end" })} /> : m.text}
               </div>
+              {m.cards && (
+                <div className="ala-chat-cards">
+                  {m.cards.map((c, k) => (
+                    <div key={k} className="ala-chat-card">
+                      <div style={{ fontSize: 11, fontWeight: 800, color: C.textMuted }}>{c.store}</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.3, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{c.productName}</div>
+                      <div style={{ fontSize: 15, fontWeight: 800, margin: "4px 0 6px" }}>
+                        {money(c.price)} {c.listPrice ? <s style={{ fontSize: 11, color: C.textMuted, fontWeight: 600 }}>{money(c.listPrice)}</s> : null}
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          className="ala-chip"
+                          onClick={() => {
+                            play("add");
+                            void actions.addShopping(c.productName, 1, "unid", c.price, guessCategory(c.productName).shopping);
+                            say({ from: "bot", text: `🛒 Agregué ${c.productName} (${c.store}, ${money(c.price)}) a la lista.` });
+                          }}
+                        >
+                          + Lista
+                        </button>
+                        <FollowButton data={data} actions={actions} input={trackFromQuote(c, c.productName)} compact />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {m.confirm && (
+                <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                  {m.confirm.state ? (
+                    <span style={{ fontSize: 12, color: C.textMuted }}>{m.confirm.state === "ok" ? "✅ Confirmado" : "Cancelado"}</span>
+                  ) : (
+                    <>
+                      <button
+                        className="ala-chip"
+                        style={{ background: C.redSoft, color: C.red }}
+                        disabled={busy}
+                        onClick={async () => {
+                          const cf = m.confirm!;
+                          setMsgs((x) => x.map((y, k) => (k === i ? { ...y, confirm: { ...cf, state: "ok" } } : y)));
+                          setBusy(true);
+                          try {
+                            await applyAndSay(cf.actions, cf.reply, cf.userText, cf.suggestions);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Sí, hazlo
+                      </button>
+                      <button
+                        className="ala-chip"
+                        disabled={busy}
+                        onClick={() => {
+                          setMsgs((x) => x.map((y, k) => (k === i ? { ...y, confirm: { ...y.confirm!, state: "no" } } : y)));
+                          say({ from: "bot", text: "Listo, no borré nada 👍" });
+                        }}
+                      >
+                        No
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {m.undo && (
                 <button
                   className="ala-chip"
@@ -565,11 +878,31 @@ export function Assistant({ data, actions, onClose, initialAsk }: { data: Alacen
             {listening ? "■" : "🎤"}
           </button>
           <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              try {
+                const img = await compressImage(f);
+                void handle(text, undefined, img);
+              } catch {
+                say({ from: "bot", text: "No pude abrir esa foto. Prueba con otra." });
+              }
+            }}
+          />
+          <button type="button" onClick={() => fileRef.current?.click()} aria-label="Enviar una foto (boleta, refrigerador o producto)" title="Foto: boleta, refri o producto" className="ala-mic" disabled={busy}>
+            📷
+          </button>
+          <input
             className="ala-input"
             style={{ flex: 1, borderRadius: 999 }}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={listening ? "Te escucho… toca ■ para terminar" : "Escribe lo que necesites…"}
+            placeholder={listening ? "Te escucho… toca ■ para terminar" : "Pregunta, pide o manda una foto…"}
             aria-label="Mensaje para el asistente"
           />
           <button type="submit" disabled={!text.trim() || busy} className="ala-send" aria-label="Enviar">

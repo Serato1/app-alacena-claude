@@ -59,6 +59,8 @@ export function buildContext(d: AlacenaData): string {
       }),
     )}`,
     `Hábitos de compra (aprendidos de su historial; úsalos para recomendar y para "¿qué me falta?"): ${habitsSummary(computeHabits(d))}`,
+    `Memoria del hogar (lo que les pidieron recordar; respétalo siempre): ${fmt(d.memory.slice(-60).map((m) => m.text))}`,
+    `Gastos: ${spendingSummary(d)}`,
     `Intereses para ofertas: ${fmt([...(d.interests?.interests ?? []).map((k) => INTERESTS.find((i) => i.key === k)?.label ?? k), ...(d.interests?.keywords ?? [])])}`,
     `Recordatorios pendientes: ${fmt(
       d.reminders
@@ -138,6 +140,8 @@ export function describeAction(a: AIAction): string {
     case "complete_reminder": return `✅ Recordatorio hecho: ${a.text || n}`;
     case "remove_reminder": return `🗑️ Recordatorio borrado: ${a.text || n}`;
     case "track_price": return `📈 Siguiendo el precio: ${n}`;
+    case "remember": return `🧠 Lo recordaré: ${a.text || n}`;
+    case "forget": return `🧹 Olvidado: ${a.text || n}`;
     case "use_portion": return `🥩 Porción usada: ${n}${a.qty ? ` (${a.qty})` : ""}`;
     case "feed_pet": return `🐾 Comida dada a ${n}`;
     case "refill_pet": return `🐾 Comida agregada para ${n}${a.qty ? ` (${a.qty >= 1000 ? `${a.qty / 1000} kg` : `${a.qty} g`})` : ""}`;
@@ -145,8 +149,24 @@ export function describeAction(a: AIAction): string {
   }
 }
 
+/** Resumen de gastos del mes (y comparación con el mismo período del mes anterior). */
+function spendingSummary(d: AlacenaData): string {
+  const now = new Date();
+  const startThis = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const startPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  const samePointPrev = startPrev + (Date.now() - startThis);
+  const sum = (from: number, to: number) => d.purchases.filter((p) => p.boughtAt >= from && p.boughtAt < to).reduce((a, p) => a + (p.total || p.price * p.qty || 0), 0);
+  const thisMonth = sum(startThis, Date.now() + 1);
+  const prevSame = sum(startPrev, samePointPrev);
+  if (!d.purchases.length) return "(aún sin compras registradas)";
+  const byCat = new Map<string, number>();
+  for (const p of d.purchases.filter((x) => x.boughtAt >= startThis)) byCat.set(p.cat, (byCat.get(p.cat) ?? 0) + (p.total || 0));
+  const top = [...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c, v]) => `${c} ${money(v)}`);
+  return `este mes ${money(thisMonth)} (a esta altura del mes pasado: ${money(prevSame)})${top.length ? `; por categoría: ${top.join(", ")}` : ""}`;
+}
+
 /** Operación para deshacer un cambio hecho por el asistente. */
-export type UndoOp = { kind: "shopping" | "pantry" | "wish" | "reminder" | "tracked"; name: string };
+export type UndoOp = { kind: "shopping" | "pantry" | "wish" | "reminder" | "tracked" | "memory"; name: string };
 
 /** País y moneda para el asistente, ej. "Perú (PEN)". */
 export const countryLabel = () => `${activeCountry().name} (${activeCountry().currency})`;
@@ -192,8 +212,17 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
         }
         case "mark_bought": {
           const item = findByName(data.shopping, name);
-          if (item) await actions.markBought(item);
-          else if (name) await actions.addPantry(name, validQty(a.qty) ?? 1, pantryUnit(a.unit) ?? "unid", guessCategory(name).pantry);
+          const price = validPrice(a.price);
+          if (item) {
+            // Con el precio real (por ejemplo, de una boleta) los gastos quedan exactos.
+            const changes = { ...(price ? { price } : {}), ...(validQty(a.qty) ? { qty: validQty(a.qty)! } : {}) };
+            const bought = Object.keys(changes).length ? { ...item, ...changes } : item;
+            if (Object.keys(changes).length) await actions.updateShopping(item.id, changes);
+            await actions.markBought(bought);
+          } else if (name) {
+            // No estaba en la lista: se registra como compra (despensa + gastos).
+            await actions.buyDirect(name, validQty(a.qty) ?? 1, shopUnit(a.unit) ?? "unid", price ?? 0, a.category || guessCategory(name).shopping);
+          }
           break;
         }
         case "add_pantry": {
@@ -297,6 +326,20 @@ export async function runActions(list: AIAction[], data: AlacenaData, actions: A
           problems.push(`no encontré “${name}” en las tiendas para seguir su precio`);
           break;
         }
+        case "remember": {
+          const text = (a.text || name).trim();
+          if (!text) break;
+          await actions.addMemory(text);
+          undo.push({ kind: "memory", name: text.slice(0, 300) });
+          break;
+        }
+        case "forget": {
+          const text = (a.text || name).trim();
+          const hit = findByName(data.memory.map((m) => ({ ...m, name: m.text })), text) ?? data.memory.find((m) => relevance(text, m.text) >= 0.6);
+          if (hit) await actions.removeMemory(hit.id);
+          else problems.push(`no encontré “${text}” en la memoria`);
+          break;
+        }
         case "use_portion": {
           const item = findByName(data.butcher, name);
           if (!item) {
@@ -356,6 +399,9 @@ export async function runUndo(ops: UndoOp[], data: AlacenaData, actions: Actions
       } else if (op.kind === "reminder") {
         const it = [...data.reminders].reverse().find((r) => r.text === op.name);
         if (it) (await actions.removeReminder(it), n++);
+      } else if (op.kind === "memory") {
+        const it = data.memory.find((m) => m.text === op.name);
+        if (it) (await actions.removeMemory(it.id), n++);
       } else if (op.kind === "tracked") {
         const it = [...data.tracked].reverse().find((t) => t.name === op.name);
         if (it) (await actions.untrackProduct(it.id), n++);

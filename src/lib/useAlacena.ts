@@ -18,7 +18,7 @@ import {
 } from "./alacena";
 
 const num = (v: unknown) => (typeof v === "number" ? v : parseFloat(String(v ?? 0)) || 0);
-const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases", "store_prices", "tracked_products", "price_points", "household_interests"] as const;
+const TABLES = ["pantry", "shopping", "butcher", "wishlist", "pets", "activity", "reminders", "purchases", "store_prices", "tracked_products", "price_points", "household_interests", "household_memory"] as const;
 
 /** Datos para empezar a seguir el precio de un producto. */
 export type TrackInput = {
@@ -55,7 +55,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
         supabase.from(t).select("*").eq("household_id", householdId).order("created_at", { ascending: true });
       const since = new Date();
       since.setMonth(since.getMonth() - 6, 1);
-      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases, storePrices, tracked, points, interests] = await Promise.all([
+      const [pantry, shopping, butcher, wishlist, pets, activity, reminders, purchases, storePrices, tracked, points, interests, memory] = await Promise.all([
         q("pantry"),
         q("shopping"),
         q("butcher"),
@@ -90,6 +90,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
           .order("seen_at", { ascending: true })
           .limit(5000),
         supabase.from("household_interests").select("*").eq("household_id", householdId).maybeSingle(),
+        q("household_memory"),
       ]);
       // Si la tabla de recordatorios aún no existe, la app sigue funcionando sin ellos.
       for (const r of [pantry, shopping, butcher, wishlist, pets, activity]) if (r.error) throw r.error;
@@ -238,6 +239,12 @@ export function useAlacena(profile: Profile | null, householdId: string) {
                 country: ((interests.data as { country?: string | null }).country ?? null) || null,
               }
             : null,
+        memory: (memory.error ? [] : rows(memory)).map((e) => ({
+          id: e.id,
+          text: String(e.text),
+          addedBy: (e.added_by as string) ?? null,
+          createdAt: new Date(String(e.created_at)).getTime(),
+        })),
       });
       setLoaded(true);
       setError("");
@@ -398,6 +405,18 @@ export function useAlacena(profile: Profile | null, householdId: string) {
     await supabase.from("tracked_products").update({ target_price: target }).eq("id", id).eq("household_id", hh).throwOnError();
   };
 
+  // ---------- Memoria del asistente ----------
+  const addMemory = async (text: string) => {
+    const t = text.trim().slice(0, 300);
+    if (!t || dataRef.current.memory.some((m) => m.text.toLowerCase() === t.toLowerCase())) return;
+    await supabase.from("household_memory").insert({ household_id: hh, text: t, added_by: who }).throwOnError();
+    await load();
+  };
+  const removeMemory = async (id: string) => {
+    patch((d) => ({ ...d, memory: d.memory.filter((m) => m.id !== id) }));
+    await supabase.from("household_memory").delete().eq("id", id).eq("household_id", hh).throwOnError();
+  };
+
   // ---------- Intereses para ofertas ----------
   const saveInterests = async (interests: string[], keywords: string[]) => {
     const value = { interests: interests.slice(0, 30), keywords: keywords.map((k) => k.trim().slice(0, 40)).filter(Boolean).slice(0, 40) };
@@ -494,6 +513,20 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       bought_by: who,
     });
     await log("buy", `compró ${item.name} y lo agregó a la alacena`);
+    await load();
+  };
+
+  /** Compra que no estaba en la lista (por ejemplo, de una boleta): despensa + gastos. */
+  const buyDirect = async (name: string, qty: number, unit: string, price: number, cat: string) => {
+    const pUnit = pantryUnitFor(unit);
+    const existing = dataRef.current.pantry.find((p) => p.name.toLowerCase() === name.toLowerCase() && pantryUnitFor(p.unit) === pUnit);
+    if (existing) {
+      await supabase.from("pantry").update({ qty: +(existing.qty + qty).toFixed(2) }).eq("id", existing.id).eq("household_id", hh).throwOnError();
+    } else {
+      await supabase.from("pantry").insert({ household_id: hh, name, qty, unit: pUnit, cat: pantryCategoryFor(cat), added_by: who }).throwOnError();
+    }
+    await supabase.from("purchases").insert({ household_id: hh, name, qty, unit, price: price || 0, total: Math.round((price || 0) * (qty || 1)), cat, bought_by: who });
+    await log("buy", `compró ${name} y lo agregó a la alacena`);
     await load();
   };
 
@@ -662,6 +695,9 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       addStorePrice: safe(addStorePrice),
       trackProduct: safe(trackProduct),
       saveInterests: safe(saveInterests),
+      buyDirect: safe(buyDirect),
+      addMemory: safe(addMemory),
+      removeMemory: safe(removeMemory),
       untrackProduct: safe(untrackProduct),
       setTrackTarget: safe(setTrackTarget),
       removeStorePrice: safe(removeStorePrice),
