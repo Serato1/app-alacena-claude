@@ -18,6 +18,7 @@ import {
   type PersonalMove,
 } from "../lib/personal";
 import { vibrate } from "../lib/sound";
+import { Segmented } from "../components/ui";
 import { AutoSection, CuentasSection, accountLabel } from "./MisCuentas";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -33,6 +34,8 @@ export function parseAmount(s: string): number {
   const n = /,\d{1,2}$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", ".");
   return Number(n) || 0;
 }
+
+const hint: CSSProperties = { fontSize: 13, color: C.textMuted, lineHeight: 1.45, margin: "0 4px 12px" };
 
 function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
@@ -473,6 +476,7 @@ export function MiPlata({ userId }: { userId: string }) {
   const [fixedAmount, setFixedAmount] = useState("");
   const [addingGoal, setAddingGoal] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [view, setView] = useState<"resumen" | "movimientos" | "cuentas" | "ahorros">("resumen");
 
   const s = useMemo(() => monthSummary(data, offset), [data, offset]);
   const prev = useMemo(() => monthSummary(data, offset + 1), [data, offset]);
@@ -647,9 +651,27 @@ export function MiPlata({ userId }: { userId: string }) {
         </div>
       )}
 
-      {s.isCurrent && <AutoSection data={data} actions={actions} />}
+      <Segmented
+        value={view}
+        onChange={setView}
+        options={[
+          { id: "resumen", label: "📊 Resumen" },
+          { id: "movimientos", label: "🧾 Movim." },
+          { id: "cuentas", label: "💳 Cuentas" },
+          { id: "ahorros", label: "🐷 Ahorros" },
+        ]}
+      />
 
-      <CuentasSection data={data} actions={actions} s={s} />
+      {view === "cuentas" && (
+        <div className="ala-view">
+          <div style={hint}>Tus tarjetas y cuentas: cuánto tiene cada una y para qué la usas. También puedes hacer que tus movimientos se anoten solos.</div>
+          {s.isCurrent && <AutoSection data={data} actions={actions} />}
+          <CuentasSection data={data} actions={actions} s={s} />
+        </div>
+      )}
+
+      {view === "resumen" && (
+      <div className="ala-view">
 
       {/* ---------- Gastos fijos ---------- */}
       <Section
@@ -766,6 +788,19 @@ export function MiPlata({ userId }: { userId: string }) {
         )}
       </Section>
 
+      <Section title="Últimos movimientos" right={s.allMoves.length > 4 ? <button className="ala-link" onClick={() => setView("movimientos")} style={{ fontSize: 12.5 }}>Ver todos</button> : undefined}>
+        {s.allMoves.length === 0 ? (
+          <div style={{ fontSize: 13, color: C.textMuted }}>Sin movimientos todavía. Usa los botones de arriba para anotar.</div>
+        ) : (
+          s.allMoves.slice(0, 4).map((m) => <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} />)
+        )}
+      </Section>
+      </div>
+      )}
+
+      {view === "ahorros" && (
+      <div className="ala-view">
+      <div style={hint}>Separa plata para tus metas. Lo que guardas aquí ya no cuenta como “libre”.</div>
       {/* ---------- Ahorros ---------- */}
       <Section title="Mis ahorros" right={<span style={{ fontWeight: 900, fontSize: 15 }}>{money(totalSaved)}</span>}>
         {data.goals.length === 0 && !savings.get("") && !addingGoal && (
@@ -825,7 +860,11 @@ export function MiPlata({ userId }: { userId: string }) {
         )}
         {s.saved > 0 && <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>Este mes guardaste {money(s.saved)}{s.withdrawn ? ` y sacaste ${money(s.withdrawn)}` : ""}.</div>}
       </Section>
+      </div>
+      )}
 
+      {view === "movimientos" && (
+      <div className="ala-view">
       {/* ---------- Movimientos ---------- */}
       <Section title="Movimientos del mes">
         {s.allMoves.length === 0 ? (
@@ -843,8 +882,11 @@ export function MiPlata({ userId }: { userId: string }) {
           </>
         )}
       </Section>
+      <div style={{ fontSize: 12, color: C.textMuted, margin: "-4px 4px 12px", lineHeight: 1.5 }}>💸 gasto · 💵 ingreso · 🐷 ahorro · 🔁 transferencia · 📧 anotado solo desde tu correo · 📄 desde una cartola</div>
+      </div>
+      )}
 
-      <div style={{ fontSize: 12, color: C.textMuted, textAlign: "center", padding: "4px 12px 16px", lineHeight: 1.5 }}>🔒 Solo tú ves “Mi plata”. Nadie más del hogar puede verla.</div>
+      <div style={{ fontSize: 12, color: C.textMuted, textAlign: "center", padding: "4px 12px 16px", lineHeight: 1.5 }}>🔒 Solo tú ves esta parte. Nadie más del hogar puede verla.</div>
 
       {sheet === "budget" && (
         <Sheet title="Lo libre del mes" onClose={() => setSheet(null)}>

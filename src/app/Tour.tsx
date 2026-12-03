@@ -44,8 +44,15 @@ export function Tour({ onClose, name }: { onClose: () => void; name: string | nu
       emoji: "💸",
       title: "Precios y ofertas",
       text: `Compara precios en vivo en los supermercados de ${c.name} ${c.flag}, mira ofertas elegidas para tu hogar y sigue un producto para saber cuándo conviene comprarlo.`,
-      tip: "En Ofertas elige lo que te interesa: tecnología, hogar, ropa…",
+      tip: "En Precios → 🔥 Ofertas elige lo que te interesa: tecnología, hogar, ropa…",
       bg: "linear-gradient(160deg, #f97316, #e11d48)",
+    },
+    {
+      emoji: "💰",
+      title: "Plata de la casa y la tuya",
+      text: "En “Plata” ven juntos cuánto gasta el hogar y cuánto pueden ahorrar. Y cada uno tiene su parte privada: tu sueldo, tus tarjetas, tus gastos y tus metas.",
+      tip: "🔒 “Mía” solo la ves tú. Nadie más del hogar puede verla.",
+      bg: "linear-gradient(160deg, #10b981, #065f46)",
     },
     {
       emoji: "✨",

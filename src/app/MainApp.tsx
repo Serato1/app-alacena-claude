@@ -39,7 +39,7 @@ import { activeCountry, detectCountryOnline, detectedCountry, setActiveCountry }
 import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
 
-export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "mas";
+export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "plata" | "mas";
 export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
@@ -50,7 +50,22 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [editingProfile, setEditingProfile] = useState(false);
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
-  const [preciosView, setPreciosView] = useState<"buscar" | "donde">("buscar");
+  const [preciosView, setPreciosView] = useState<"buscar" | "donde" | "ofertas" | "seguimiento">("buscar");
+  const [plataView, setPlataViewState] = useState<"casa" | "mia">(() => {
+    try {
+      return localStorage.getItem("kasa-plata-view") === "mia" ? "mia" : "casa";
+    } catch {
+      return "casa";
+    }
+  });
+  const setPlataView = (v: "casa" | "mia") => {
+    setPlataViewState(v);
+    try {
+      localStorage.setItem("kasa-plata-view", v);
+    } catch {
+      /* ignorar */
+    }
+  };
   const [assistant, setAssistant] = useState<false | { ask?: string; image?: PickedImage }>(false);
   const scanReceipt = (image: PickedImage) => setAssistant({ image });
   const [tour, setTour] = useState(tourPending);
@@ -130,6 +145,19 @@ export function MainApp({ householdId, session }: { householdId: string; session
   }
 
   function go(t: Tab, sub?: MoreView) {
+    // Ofertas y seguimiento viven dentro de "Precios"; gastos y Mi plata, dentro de "Plata".
+    if (t === "ofertas") {
+      t = "precios";
+      setPreciosView("ofertas");
+    } else if (t === "mas" && sub === "seguimiento") {
+      t = "precios";
+      setPreciosView("seguimiento");
+      sub = null;
+    } else if (t === "mas" && (sub === "gastos" || sub === "miplata")) {
+      t = "plata";
+      setPlataView(sub === "miplata" ? "mia" : "casa");
+      sub = null;
+    }
     if (t !== tab) {
       play("tap");
       vibrate(8);
@@ -193,36 +221,67 @@ export function MainApp({ householdId, session }: { householdId: string; session
     );
   else if (tab === "precios")
     content = (
-      <Page title="Precios" subtitle="Compara supermercados. Se actualizan solos cada 10 minutos.">
+      <Page title="Precios y ofertas" subtitle="Compara supermercados y encuentra descuentos. Se actualizan solos.">
         <Segmented
           value={preciosView}
           onChange={setPreciosView}
           options={[
-            { id: "buscar", label: "🔍 Buscar un producto" },
-            { id: "donde", label: "📍 ¿Dónde conviene?" },
+            { id: "buscar", label: "🔍 Buscar" },
+            { id: "donde", label: "📍 Dónde" },
+            { id: "ofertas", label: newOffers > 0 ? `🔥 Ofertas (${newOffers > 99 ? "99+" : newOffers})` : "🔥 Ofertas" },
+            { id: "seguimiento", label: "📈 Sigo" },
           ]}
         />
         <div className="ala-view" key={preciosView}>
-          {preciosView === "buscar" ? <Precios data={data} actions={actions} /> : <Donde data={data} />}
+          {preciosView === "buscar" ? (
+            <Precios data={data} actions={actions} />
+          ) : preciosView === "donde" ? (
+            <Donde data={data} />
+          ) : preciosView === "ofertas" ? (
+            <Ofertas data={data} actions={actions} />
+          ) : (
+            <>
+              <div style={{ fontSize: 13, color: C.textMuted, margin: "0 4px 12px", lineHeight: 1.45 }}>Productos que sigues: te avisamos cuando bajan y si conviene comprar.</div>
+              <Seguimiento data={data} actions={actions} />
+            </>
+          )}
         </div>
       </Page>
     );
-  else if (tab === "ofertas")
+  else if (tab === "plata")
     content = (
-      <Page title="Ofertas" subtitle="Descuentos de internet, elegidos para tu hogar.">
-        <Ofertas data={data} actions={actions} />
+      <Page title="Plata" subtitle={plataView === "casa" ? "Lo que gasta el hogar en compras, y cuánto pueden ahorrar." : "Tu cuenta personal. 🔒 Solo tú la ves."}>
+        <Segmented
+          value={plataView}
+          onChange={setPlataView}
+          options={[
+            { id: "casa", label: "🏠 De la casa" },
+            { id: "mia", label: "👛 Mía 🔒" },
+          ]}
+        />
+        <div className="ala-view" key={plataView}>
+          {plataView === "casa" ? (
+            <>
+              <div style={{ fontSize: 13, color: C.textMuted, margin: "0 4px 12px", lineHeight: 1.45 }}>
+                Supermercado, feria y compras del hogar. <b>Lo ven todos los de la casa.</b> Se arma solo con lo que marcan como comprado y las boletas que escanean.
+              </div>
+              <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 13, color: C.textMuted, margin: "0 4px 12px", lineHeight: 1.45 }}>
+                Tu sueldo, lo que pones para la casa y lo que te queda libre para tus gastos y ahorros. <b>Nadie más del hogar lo ve.</b>
+              </div>
+              <MiPlata userId={session.user.id} />
+            </>
+          )}
+        </div>
       </Page>
     );
   else if (more === "memoria")
     content = (
       <Page title="Lo que Kasa recuerda" subtitle="Datos de tu hogar que el asistente usa para ayudarte mejor." onBack={() => setMore(null)}>
         <MemoryList data={data} actions={actions} />
-      </Page>
-    );
-  else if (more === "seguimiento")
-    content = (
-      <Page title="Seguimiento de precios" subtitle="Te avisamos cuando bajan y si conviene comprar." onBack={() => setMore(null)}>
-        <Seguimiento data={data} actions={actions} />
       </Page>
     );
   else if (more === "mascotas")
@@ -241,18 +300,6 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Actividad" subtitle="Quién agregó, compró o quitó cada cosa." onBack={() => setMore(null)}>
         <Actividad data={data} />
-      </Page>
-    );
-  else if (more === "miplata")
-    content = (
-      <Page title="Mi plata" subtitle="Tu cuenta personal: lo que te queda, tus gastos y tus ahorros." onBack={() => setMore(null)}>
-        <MiPlata userId={session.user.id} />
-      </Page>
-    );
-  else if (more === "gastos")
-    content = (
-      <Page title="Gastos" subtitle="Cuánto gastan, en qué, y cuánto pueden ahorrar." onBack={() => setMore(null)}>
-        <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
       </Page>
     );
   else if (more === "ia")
@@ -285,20 +332,12 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={`${active ? `Hogar: ${active.name} · ` : ""}${country.flag} ${country.name}`}>
         <MenuGroup>
-          <MenuItem icon="👛" title="Mi plata" desc="🔒 Solo tú la ves: lo que te queda, gastos y ahorros" onClick={() => setMore("miplata")} />
-          <MenuItem
-            icon="📈"
-            title="Seguimiento de precios"
-            desc={data.tracked.length ? `${data.tracked.length} ${data.tracked.length === 1 ? "producto" : "productos"} · ¿sube o baja?` : "Sigue un producto y te avisamos si baja"}
-            onClick={() => setMore("seguimiento")}
-          />
           <MenuItem
             icon="🧠"
             title="Lo que Kasa recuerda"
             desc={data.memory.length ? `${data.memory.length} ${data.memory.length === 1 ? "dato" : "datos"} del hogar` : "Cuéntale al asistente sus gustos y preferencias"}
             onClick={() => setMore("memoria")}
           />
-          <MenuItem icon="💰" title="Gastos y ahorro" desc="En qué se gasta, gastos hormiga y cuánto ahorrar" onClick={() => setMore("gastos")} />
           <MenuItem icon="🐾" title="Mascotas" desc="Comida y días que alcanza" onClick={() => setMore("mascotas")} />
           <MenuItem icon="⭐" title="Deseos" desc="Lista de cosas para más adelante" onClick={() => setMore("deseos")} />
           <MenuItem icon="📋" title="Actividad del hogar" desc="Últimos movimientos" onClick={() => setMore("actividad")} />
@@ -649,7 +688,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "lista", label: "Lista", icon: "🛒" },
   { id: "despensa", label: "Despensa", icon: "🥫" },
   { id: "precios", label: "Precios", icon: "💲" },
-  { id: "ofertas", label: "Ofertas", icon: "🔥" },
+  { id: "plata", label: "Plata", icon: "💰" },
   { id: "mas", label: "Más", icon: "☰" },
 ];
 
@@ -659,7 +698,7 @@ function TabBar({ tab, onGo, counts }: { tab: Tab; onGo: (t: Tab) => void; count
       <div className="ala-tabbar-inner">
         {TABS.map((t) => {
           const active = tab === t.id;
-          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : t.id === "ofertas" && counts.ofertas > 0 && tab !== "ofertas" ? counts.ofertas : null;
+          const badge = t.id === "lista" && counts.lista > 0 ? counts.lista : t.id === "precios" && counts.ofertas > 0 && tab !== "precios" ? counts.ofertas : null;
           return (
             <button
               className={`ala-tab ala-press${active ? " is-active" : ""}`}

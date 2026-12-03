@@ -159,7 +159,7 @@ export function appsScript(key: string, readPdfs: boolean): string {
   return `// Kasa · Mi plata: envía a tu app los avisos de compra, comprobantes de transferencia${readPdfs ? " y cartolas" : ""} de tu banco.
 // Corre en TU cuenta de Gmail. Solo busca correos de bancos y billeteras, y no borra ni envía nada más.
 // Para dejarlo funcionando: elige la función "configurar" arriba y toca ▶ Ejecutar (una sola vez).
-// Para apagarlo: en Kasa → Mi plata → Correo del banco → Desactivar (o borra este proyecto).
+// Para apagarlo: en Kasa → Plata → Mía → Cuentas → Correo del banco → Desactivar (o borra este proyecto).
 
 const KASA_KEY = "${key}";
 const KASA_URL = "${url}";
@@ -253,7 +253,7 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
           </div>
           <div style={step}>
             <span style={num}>4</span>
-            <span>¡Listo! Tus compras, transferencias e ingresos aparecen solos en “Mi plata” con 📧. Tus correos quedan con la etiqueta “Kasa”.</span>
+            <span>¡Listo! Tus compras, transferencias e ingresos aparecen solos en Plata → Mía con 📧. Tus correos quedan con la etiqueta “Kasa”.</span>
           </div>
           <div style={{ fontSize: 12, color: C.textMuted, lineHeight: 1.45 }}>🔒 El programa tiene una llave que es solo tuya: no la compartas. Si la pierdes o te arrepientes, desactívalo desde aquí.</div>
         </>
