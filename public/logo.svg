@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14B8A6"/>
+      <stop offset="0.55" stop-color="#0F766E"/>
+      <stop offset="1" stop-color="#0B3B33"/>
+    </linearGradient>
+    <linearGradient id="house" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E6F6F3"/>
+    </linearGradient>
+    <linearGradient id="k" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FDBA74"/>
+      <stop offset="1" stop-color="#F97316"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.25" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+  <!-- chimenea (detrás del techo) -->
+  <rect x="330" y="112" width="46" height="110" rx="10" fill="#D5EFEA"/>
+  <!-- casa -->
+  <path d="M256 92c9 0 17 3 24 9l132 112c9 8 14 19 14 31v146c0 23-19 42-42 42H128c-23 0-42-19-42-42V244c0-12 5-23 14-31L232 101c7-6 15-9 24-9z" fill="url(#house)"/>
+  <!-- K -->
+  <path d="M198 222c0-11 9-20 20-20h4c11 0 20 9 20 20v52l58-63c5-6 12-9 20-9h10c17 0 26 20 14 33l-56 60 62 72c11 13 2 33-15 33h-11c-8 0-15-3-20-9l-62-72v61c0 11-9 20-20 20h-4c-11 0-20-9-20-20V222z" fill="url(#k)"/>
+</svg>

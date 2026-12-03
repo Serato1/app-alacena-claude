@@ -1,0 +1,209 @@
+/* ===== Tema claro / oscuro ===== */
+:root {
+  color-scheme: light;
+  --c-bg: #f4f6f5;
+  --c-card: #ffffff;
+  --c-border: #e4e8e6;
+  --c-text: #0f1a17;
+  --c-textMuted: #64706c;
+  --c-header: #0b3b33;
+  --c-headerText: #f0fdf9;
+  --c-headerSub: #9dd9c7;
+  --c-green: #0f766e;
+  --c-greenSoft: #e6f6f3;
+  --c-blue: #0369a1;
+  --c-blueSoft: #e8f2f9;
+  --c-clay: #c2410c;
+  --c-claySoft: #fdf0e8;
+  --c-gold: #b45309;
+  --c-goldSoft: #fbf2e3;
+  --c-red: #be123c;
+  --c-redSoft: #fdecf0;
+  --c-inputBg: #f8faf9;
+  --c-segBg: #e9eeec;
+  --surface-glass: rgba(255, 255, 255, 0.92);
+  --divider: #eef1f0;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #0d1513;
+  --c-card: #16211e;
+  --c-border: #263431;
+  --c-text: #e8f1ee;
+  --c-textMuted: #93a5a0;
+  --c-header: #0b3b33;
+  --c-headerText: #f0fdf9;
+  --c-headerSub: #9dd9c7;
+  --c-green: #14a394;
+  --c-greenSoft: #12322d;
+  --c-blue: #3b82f6;
+  --c-blueSoft: #142638;
+  --c-clay: #ea7a35;
+  --c-claySoft: #35221a;
+  --c-gold: #c98a1a;
+  --c-goldSoft: #33291a;
+  --c-red: #f43f5e;
+  --c-redSoft: #3a1c24;
+  --c-inputBg: #111b19;
+  --c-segBg: #1c2826;
+  --surface-glass: rgba(22, 33, 30, 0.92);
+  --divider: #22302d;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --c-bg: #0d1513;
+    --c-card: #16211e;
+    --c-border: #263431;
+    --c-text: #e8f1ee;
+    --c-textMuted: #93a5a0;
+    --c-green: #14a394;
+    --c-greenSoft: #12322d;
+    --c-blue: #3b82f6;
+    --c-blueSoft: #142638;
+    --c-clay: #ea7a35;
+    --c-claySoft: #35221a;
+    --c-gold: #c98a1a;
+    --c-goldSoft: #33291a;
+    --c-red: #f43f5e;
+    --c-redSoft: #3a1c24;
+    --c-inputBg: #111b19;
+    --c-segBg: #1c2826;
+    --surface-glass: rgba(22, 33, 30, 0.92);
+    --divider: #22302d;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.25);
+  }
+}
+
+/* Superficies que en estilos.css usaban colores fijos */
+body,
+.ha-page,
+.ha-shell {
+  background: var(--c-bg);
+  color: var(--c-text);
+}
+.ala-input,
+.ha-shell .ala-input {
+  background: var(--c-inputBg);
+  border-color: var(--c-border);
+  color: var(--c-text);
+}
+.ala-input:focus {
+  background: var(--c-card);
+}
+.ala-topbar,
+.ala-tabbar,
+.ha-toolbar {
+  background: var(--surface-glass);
+  border-color: var(--c-border);
+}
+.ala-home-name,
+.ala-menu-row,
+.ha-panel h2,
+.ha-management h1,
+.ha-card h1 {
+  color: var(--c-text);
+}
+.ala-home-label,
+.ala-tab-label,
+.ha-caption,
+.ha-members small,
+.ha-card p,
+.ha-management > p,
+.ha-divider,
+.ha-note,
+.ha-legal,
+.ha-legal a {
+  color: var(--c-textMuted);
+}
+.ala-tab.is-active .ala-tab-label,
+.ha-eyebrow,
+.ha-brand {
+  color: var(--c-green);
+}
+.ala-tab.is-active::after {
+  background: var(--c-green);
+}
+.ala-quick,
+.ala-menu-group,
+.ala-sheet,
+.ha-panel,
+.ha-card,
+.ha-small,
+.ala-signout-btn {
+  background: var(--c-card);
+  border-color: var(--c-border);
+}
+.ha-card {
+  background: var(--surface-glass);
+}
+.ala-menu-group .ala-menu-row + .ala-menu-row,
+.ha-members li {
+  border-color: var(--divider);
+}
+.ala-menu-row:active,
+.ala-menu-icon,
+.ala-icon-btn,
+.ala-mic,
+.ala-avatar-btn,
+.ala-back-btn,
+.ala-btn-secondary {
+  background: var(--c-segBg);
+  border-color: var(--c-border);
+  color: var(--c-text);
+}
+.ala-chip {
+  background: var(--c-greenSoft);
+  color: var(--c-green);
+  border-color: var(--c-border);
+}
+.ala-live-pill {
+  background: var(--c-greenSoft);
+  color: var(--c-green);
+}
+.ala-hint-card {
+  background: var(--c-greenSoft);
+  color: var(--c-green);
+  border-color: var(--c-border);
+}
+.ala-toast {
+  background: var(--c-goldSoft);
+  border-color: var(--c-border);
+  color: var(--c-text);
+}
+.ha-shell input,
+.ha-card input,
+.ha-shell select {
+  background: var(--c-inputBg);
+  border-color: var(--c-border);
+  color: var(--c-text);
+}
+.ha-secondary {
+  background: var(--c-card);
+  color: var(--c-text);
+  border-color: var(--c-border);
+}
+.ha-small {
+  color: var(--c-green);
+}
+.ha-page {
+  background:
+    radial-gradient(at 0 0, var(--c-greenSoft), transparent 55%),
+    radial-gradient(at 100% 100%, var(--c-claySoft), transparent 50%),
+    var(--c-bg);
+}
+.ha-error {
+  background: var(--c-redSoft);
+  color: var(--c-red);
+  border-color: var(--c-border);
+}
+.ha-success {
+  background: var(--c-greenSoft);
+  color: var(--c-green);
+  border-color: var(--c-border);
+}
+.ala-action {
+  border-color: var(--c-border);
+}
