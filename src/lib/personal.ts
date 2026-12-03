@@ -5,12 +5,15 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "./supabase";
 
 export type Bucket = { name: string; emoji: string; limit?: number | null };
-export type PersonalBudget = { income: number | null; house: number | null; freeAmount: number | null; buckets: Bucket[] };
+/** income/house/freeAmount son los valores "de siempre"; housePct = el aporte a la casa es un % del sueldo; variable = el sueldo cambia cada mes. */
+export type PersonalBudget = { income: number | null; house: number | null; housePct?: number | null; variable?: boolean; freeAmount: number | null; buckets: Bucket[] };
+/** Valores de un mes puntual (sueldo distinto, aporte distinto o libre distinto). month = "2026-12". */
+export type PersonalMonth = { month: string; income: number | null; house: number | null; freeAmount: number | null };
 export type PersonalFixed = { id: string; name: string; amount: number };
 export type PersonalGoal = { id: string; name: string; emoji: string; target: number | null };
 export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
 export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number };
-export type PersonalData = { budget: PersonalBudget | null; fixed: PersonalFixed[]; goals: PersonalGoal[]; moves: PersonalMove[] };
+export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; fixed: PersonalFixed[]; goals: PersonalGoal[]; moves: PersonalMove[] };
 
 export const DEFAULT_BUCKETS: Bucket[] = [
   { name: "Comida y salidas", emoji: "🍔" },
@@ -20,7 +23,7 @@ export const DEFAULT_BUCKETS: Bucket[] = [
   { name: "Otros", emoji: "📦" },
 ];
 
-const EMPTY: PersonalData = { budget: null, fixed: [], goals: [], moves: [] };
+const EMPTY: PersonalData = { budget: null, months: [], fixed: [], goals: [], moves: [] };
 const SNAP = (uid: string) => `kasa-mi-plata:${uid}`;
 const num = (v: unknown) => Number(v) || 0;
 const numOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
@@ -29,7 +32,47 @@ const numOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? n
 export function freeOf(b: PersonalBudget | null): number | null {
   if (!b) return null;
   if (b.freeAmount != null) return b.freeAmount;
-  if (b.income != null) return Math.max(0, b.income - (b.house ?? 0));
+  if (b.income != null) return Math.max(0, b.income - houseFor(b, b.income));
+  return null;
+}
+
+export const monthKey = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+/** Aporte a la casa para un sueldo dado (monto fijo o % del sueldo). */
+export function houseFor(b: PersonalBudget, income: number | null): number {
+  if (b.housePct != null && income != null) return Math.round((income * b.housePct) / 100);
+  return b.house ?? 0;
+}
+
+export type MonthFree = {
+  free: number;
+  income: number | null;
+  house: number | null;
+  /** El sueldo cambia y este mes aún no se ha indicado: se usa el de siempre como estimado. */
+  estimated: boolean;
+  /** Este mes tiene valores propios. */
+  custom: boolean;
+  /** Cuánto falta para cubrir el aporte a la casa (si el sueldo no alcanzó). */
+  short: number;
+};
+
+/** Lo libre de un mes: usa los valores propios del mes si existen; si no, los de siempre. */
+export function monthFree(d: PersonalData, start: number): MonthFree | null {
+  const b = d.budget;
+  if (!b) return null;
+  const m = (d.months ?? []).find((x) => x.month === monthKey(start));
+  const estimated = !!b.variable && !m;
+  if (m?.freeAmount != null) return { free: m.freeAmount, income: null, house: null, estimated: false, custom: true, short: 0 };
+  const income = m?.income ?? b.income;
+  if (income != null) {
+    const house = m?.house ?? houseFor(b, income);
+    const raw = income - house;
+    return { free: Math.max(0, raw), income, house, estimated, custom: !!m, short: raw < 0 ? -raw : 0 };
+  }
+  if (b.freeAmount != null) return { free: b.freeAmount, income: null, house: null, estimated, custom: false, short: 0 };
   return null;
 }
 
@@ -37,6 +80,7 @@ export type MonthSummary = {
   start: number;
   end: number;
   isCurrent: boolean;
+  info: MonthFree | null;
   free: number;
   extra: number;
   /** Gastos del mes (incluye los fijos ya pagados). */
@@ -64,7 +108,8 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const isCurrent = offset === 0;
   const moves = d.moves.filter((m) => m.at >= start && m.at < end).sort((a, b) => b.at - a.at);
   const sum = (k: MoveKind) => moves.filter((m) => m.kind === k).reduce((a, m) => a + m.amount, 0);
-  const free = freeOf(d.budget) ?? 0;
+  const info = monthFree(d, start);
+  const free = info?.free ?? 0;
   const extra = sum("ingreso");
   const spent = sum("gasto");
   const saved = sum("ahorro");
@@ -78,7 +123,7 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : 0;
   const byBucket = new Map<string, number>();
   for (const m of moves) if (m.kind === "gasto" && !m.fixedId) byBucket.set(m.bucket || "Otros", (byBucket.get(m.bucket || "Otros") ?? 0) + m.amount);
-  return { start, end, isCurrent, free, extra, spent, fixedTotal, fixedPaid, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves };
+  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves };
 }
 
 /** Lo ahorrado (de todos los meses) por meta; la clave "" es el ahorro sin meta. */
@@ -116,13 +161,14 @@ export function usePersonal(userId: string) {
   const load = useCallback(async () => {
     const since = new Date();
     since.setMonth(since.getMonth() - 13, 1);
-    const [b, f, g, m, all] = await Promise.all([
+    const [b, f, g, m, all, mo] = await Promise.all([
       supabase.from("personal_budget").select("*").eq("user_id", userId).maybeSingle(),
       supabase.from("personal_fixed").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_goals").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_moves").select("*").eq("user_id", userId).gte("at", since.toISOString()).order("at", { ascending: false }).limit(2000),
       // Ahorros antiguos (para el total de cada meta).
       supabase.from("personal_moves").select("*").eq("user_id", userId).in("kind", ["ahorro", "retiro"]).lt("at", since.toISOString()).limit(2000),
+      supabase.from("personal_months").select("*").eq("user_id", userId).gte("month", monthKey(since.getTime())),
     ]);
     const err = b.error ?? f.error ?? g.error ?? m.error;
     if (err) {
@@ -147,9 +193,12 @@ export function usePersonal(userId: string) {
             income: numOrNull(row.income),
             house: numOrNull(row.house),
             freeAmount: numOrNull(row.free_amount),
+            housePct: numOrNull(row.house_pct),
+            variable: !!row.variable,
             buckets: Array.isArray(row.buckets) && row.buckets.length ? (row.buckets as Bucket[]) : DEFAULT_BUCKETS,
           }
         : null,
+      months: ((mo.error ? [] : mo.data ?? []) as Record<string, unknown>[]).map((x) => ({ month: String(x.month), income: numOrNull(x.income), house: numOrNull(x.house), freeAmount: numOrNull(x.free_amount) })),
       fixed: ((f.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), amount: num(x.amount) })),
       goals: ((g.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), emoji: String(x.emoji ?? "🎯"), target: numOrNull(x.target) })),
       moves: [...new Map([...((m.data ?? []) as Record<string, unknown>[]), ...((all.data ?? []) as Record<string, unknown>[])].map((x) => [String(x.id), x])).values()].map(toMove),
@@ -190,8 +239,27 @@ export function usePersonal(userId: string) {
     saveBudget: async (b: PersonalBudget) => {
       patch((d) => ({ ...d, budget: b }));
       return run(() =>
-        supabase.from("personal_budget").upsert({ user_id: userId, income: b.income, house: b.house, free_amount: b.freeAmount, buckets: b.buckets, updated_at: new Date().toISOString() }),
+        supabase.from("personal_budget").upsert({
+          user_id: userId,
+          income: b.income,
+          house: b.house,
+          house_pct: b.housePct ?? null,
+          variable: !!b.variable,
+          free_amount: b.freeAmount,
+          buckets: b.buckets,
+          updated_at: new Date().toISOString(),
+        }),
       );
+    },
+    /** Valores propios de un mes (sueldo, aporte o libre de ese mes). */
+    saveMonth: async (m: PersonalMonth) => {
+      patch((d) => ({ ...d, months: [...(d.months ?? []).filter((x) => x.month !== m.month), m] }));
+      return run(() => supabase.from("personal_months").upsert({ user_id: userId, month: m.month, income: m.income, house: m.house, free_amount: m.freeAmount, updated_at: new Date().toISOString() }));
+    },
+    /** Vuelve a usar los valores de siempre para ese mes. */
+    clearMonth: async (month: string) => {
+      patch((d) => ({ ...d, months: (d.months ?? []).filter((x) => x.month !== month) }));
+      return run(() => supabase.from("personal_months").delete().eq("user_id", userId).eq("month", month));
     },
     addFixed: async (name: string, amount: number) => {
       const id = tmp();

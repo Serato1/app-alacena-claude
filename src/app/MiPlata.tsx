@@ -1,9 +1,12 @@
 // "Mi plata": la cuenta personal de cada usuario. Privada: solo la ve su dueño.
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { C, money } from "../lib/alacena";
 import {
   DEFAULT_BUCKETS,
   freeOf,
+  houseFor,
+  monthKey,
   monthSummary,
   savingsByGoal,
   usePersonal,
@@ -43,7 +46,8 @@ function Section({ title, right, children }: { title: string; right?: ReactNode;
 }
 
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return (
+  // Se dibuja sobre toda la app (sobre la barra inferior y el botón del asistente).
+  return createPortal(
     <div className="ala-sheet-backdrop" onClick={onClose}>
       <div className="ala-sheet ala-sheet-small" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title} style={{ padding: "16px 16px 20px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
@@ -54,7 +58,8 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -94,13 +99,27 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 }
 
 // ------------------------------------------------------------ Configuración de lo libre del mes
+function Check({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer", lineHeight: 1.35 }}>
+      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} style={{ width: 18, height: 18, marginTop: 1, accentColor: "var(--c-green)" }} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
 function BudgetForm({ data, actions, onDone, first }: { data: PersonalData; actions: PersonalActions; onDone: () => void; first?: boolean }) {
   const b = data.budget;
   const [free, setFree] = useState(b?.freeAmount != null ? String(b.freeAmount) : "");
   const [income, setIncome] = useState(b?.income != null ? String(b.income) : "");
   const [house, setHouse] = useState(b?.house != null ? String(b.house) : "");
-  const [calc, setCalc] = useState(b?.freeAmount == null && b?.income != null);
-  const computed = Math.max(0, parseAmount(income) - parseAmount(house));
+  const [pct, setPct] = useState(b?.housePct != null ? String(b.housePct) : "");
+  const [byPct, setByPct] = useState(b?.housePct != null);
+  const [variable, setVariable] = useState(!!b?.variable);
+  const [calc, setCalc] = useState(b ? b.freeAmount == null && b.income != null : true);
+  const pctN = Math.min(100, parseAmount(pct));
+  const houseN = byPct ? Math.round((parseAmount(income) * pctN) / 100) : parseAmount(house);
+  const computed = Math.max(0, parseAmount(income) - houseN);
   const value = calc ? computed : parseAmount(free);
   return (
     <form
@@ -109,7 +128,9 @@ function BudgetForm({ data, actions, onDone, first }: { data: PersonalData; acti
         if (!(value > 0)) return;
         void actions.saveBudget({
           income: calc ? parseAmount(income) : null,
-          house: calc ? parseAmount(house) : null,
+          house: calc && !byPct ? parseAmount(house) : null,
+          housePct: calc && byPct ? pctN : null,
+          variable,
           freeAmount: calc ? null : value,
           buckets: b?.buckets?.length ? b.buckets : DEFAULT_BUCKETS,
         });
@@ -120,34 +141,121 @@ function BudgetForm({ data, actions, onDone, first }: { data: PersonalData; acti
         {first ? "Empecemos: " : ""}¿Cuánto te queda <b>libre al mes</b> después de aportar a la casa?
       </div>
       <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-        <Chip on={!calc} onClick={() => setCalc(false)}>
-          Lo sé
-        </Chip>
         <Chip on={calc} onClick={() => setCalc(true)}>
-          Calcularlo
+          Calcularlo con mi sueldo
+        </Chip>
+        <Chip on={!calc} onClick={() => setCalc(false)}>
+          Ya sé cuánto
         </Chip>
       </div>
       {!calc ? (
         <AmountInput value={free} onChange={setFree} placeholder="Ej: 200.000" autoFocus big />
       ) : (
-        <div style={{ display: "grid", gap: 8 }}>
+        <div style={{ display: "grid", gap: 10 }}>
           <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
-            Lo que ganas al mes
+            {variable ? "Lo que ganas en un mes normal (aprox.)" : "Lo que ganas al mes"}
             <AmountInput value={income} onChange={setIncome} placeholder="Ej: 800.000" autoFocus />
           </label>
-          <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
-            Lo que aportas a la casa
-            <AmountInput value={house} onChange={setHouse} placeholder="Ej: 600.000" />
-          </label>
+          <div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted, marginBottom: 4 }}>Lo que aportas a la casa</div>
+            <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              <Chip on={!byPct} onClick={() => setByPct(false)}>
+                Monto fijo
+              </Chip>
+              <Chip on={byPct} onClick={() => setByPct(true)}>
+                % de mi sueldo
+              </Chip>
+            </div>
+            {byPct ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input className="ala-input" inputMode="decimal" placeholder="Ej: 70" value={pct} onChange={(e) => setPct(e.target.value)} style={{ width: 90 }} aria-label="Porcentaje del sueldo" />
+                <span style={{ fontSize: 14 }}>% = {money(houseN)}</span>
+              </div>
+            ) : (
+              <AmountInput value={house} onChange={setHouse} placeholder="Ej: 600.000" />
+            )}
+          </div>
           <div style={{ fontSize: 14, fontWeight: 700 }}>
             Te quedan libres: <span style={{ fontWeight: 900 }}>{money(computed)}</span>
           </div>
         </div>
       )}
+      <div style={{ marginTop: 12 }}>
+        <Check on={variable} onChange={setVariable}>
+          {calc ? "Mi sueldo cambia de un mes a otro" : "Lo que me queda cambia de un mes a otro"}
+          <span style={{ display: "block", fontSize: 12, color: C.textMuted }}>Cada mes te pregunto cuánto fue, y mientras tanto uso este monto como estimado.</span>
+        </Check>
+      </div>
       <div style={{ fontSize: 12, color: C.textMuted, margin: "10px 0 14px", lineHeight: 1.4 }}>🔒 Solo tú ves esta sección. Nadie más del hogar puede verla.</div>
       <button className="ala-btn-primary ala-press" type="submit" disabled={!(value > 0)} style={{ width: "100%", padding: "13px" }}>
         {first ? "Empezar" : "Guardar"}
       </button>
+    </form>
+  );
+}
+
+/** Lo de un mes puntual: sueldo distinto, aporte distinto o libre distinto. */
+function MonthForm({ data, actions, start, onDone }: { data: PersonalData; actions: PersonalActions; start: number; onDone: () => void }) {
+  const b = data.budget!;
+  const key = monthKey(start);
+  const name = MONTHS[new Date(start).getMonth()];
+  const current = (data.months ?? []).find((m) => m.month === key);
+  const calc = b.income != null || b.freeAmount == null;
+  const [income, setIncome] = useState(String(current?.income ?? b.income ?? ""));
+  const [houseTxt, setHouseTxt] = useState(current?.house != null ? String(current.house) : "");
+  const [free, setFree] = useState(String(current?.freeAmount ?? b.freeAmount ?? ""));
+  const incomeN = parseAmount(income);
+  const autoHouse = houseFor(b, incomeN);
+  const houseN = houseTxt.trim() ? parseAmount(houseTxt) : autoHouse;
+  const result = calc ? incomeN - houseN : parseAmount(free);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void actions.saveMonth(
+          calc
+            ? { month: key, income: incomeN, house: houseTxt.trim() ? houseN : null, freeAmount: null }
+            : { month: key, income: null, house: null, freeAmount: parseAmount(free) },
+        );
+        onDone();
+      }}
+    >
+      {calc ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
+            ¿Cuánto ganaste en {name}?
+            <AmountInput value={income} onChange={setIncome} autoFocus big />
+          </label>
+          <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
+            Aporte a la casa este mes
+            <AmountInput value={houseTxt} onChange={setHouseTxt} placeholder={`${money(autoHouse)}${b.housePct != null ? ` (${b.housePct}% del sueldo)` : " (lo de siempre)"}`} />
+          </label>
+        </div>
+      ) : (
+        <label style={{ fontSize: 12.5, fontWeight: 700, color: C.textMuted }}>
+          ¿Cuánto te quedó libre en {name}?
+          <AmountInput value={free} onChange={setFree} autoFocus big />
+        </label>
+      )}
+      <div style={{ fontSize: 14.5, fontWeight: 700, marginTop: 12, color: result < 0 ? C.red : C.text }}>
+        {result < 0 ? `⚠️ No alcanza para el aporte a la casa: faltan ${money(-result)}` : `Te quedan libres: ${money(result)}`}
+      </div>
+      <button className="ala-btn-primary ala-press" type="submit" style={{ width: "100%", padding: "13px", marginTop: 14 }}>
+        Guardar para {name}
+      </button>
+      {current && (
+        <button
+          type="button"
+          className="ala-btn-secondary"
+          onClick={() => {
+            void actions.clearMonth(key);
+            onDone();
+          }}
+          style={{ width: "100%", padding: 11, marginTop: 8 }}
+        >
+          Usar lo de siempre
+        </button>
+      )}
     </form>
   );
 }
@@ -340,7 +448,7 @@ function MoveRow({ m, data, onRemove }: { m: PersonalMove; data: PersonalData; o
 export function MiPlata({ userId }: { userId: string }) {
   const { data, loaded, error, actions } = usePersonal(userId);
   const [offset, setOffset] = useState(0);
-  const [sheet, setSheet] = useState<null | { kind: MoveKind; goalId?: string | null } | "budget" | "buckets">(null);
+  const [sheet, setSheet] = useState<null | { kind: MoveKind; goalId?: string | null } | "budget" | "buckets" | "month">(null);
   const [addingFixed, setAddingFixed] = useState(false);
   const [fixedName, setFixedName] = useState("");
   const [fixedAmount, setFixedAmount] = useState("");
@@ -414,7 +522,31 @@ export function MiPlata({ userId }: { userId: string }) {
         <div style={{ fontSize: 36, fontWeight: 900, letterSpacing: -0.8, marginTop: 2, color: s.left < 0 ? C.red : C.text }}>{s.left < 0 ? `−${money(-s.left)}` : money(s.left)}</div>
         <div style={{ fontSize: 13, color: C.textMuted }}>
           de {money(base)} libres{s.extra > 0 ? ` (incluye ${money(s.extra)} extra)` : ""}
+          {s.info?.estimated ? " · estimado" : ""}
         </div>
+        {s.info && (s.info.income != null || data.budget?.variable || s.info.custom) && (
+          <button
+            onClick={() => setSheet("month")}
+            style={{ display: "flex", width: "100%", alignItems: "center", gap: 8, marginTop: 8, padding: "7px 10px", borderRadius: 10, border: `1px solid ${C.border}`, background: "transparent", color: C.text, fontSize: 12.5, cursor: "pointer", textAlign: "left" }}
+          >
+            <span style={{ flex: 1 }}>
+              {s.info.income != null ? (
+                <>
+                  Sueldo {MONTHS[month.getMonth()]}: <b>{money(s.info.income)}</b>
+                  {s.info.estimated ? " (estimado)" : ""} · Casa: <b>{money(s.info.house ?? 0)}</b>
+                </>
+              ) : (
+                <>Libre de {MONTHS[month.getMonth()]}: <b>{money(s.info.free)}</b>{s.info.estimated ? " (estimado)" : ""}</>
+              )}
+            </span>
+            <span style={{ color: C.green, fontWeight: 800 }}>Cambiar</span>
+          </button>
+        )}
+        {s.info && s.info.short > 0 && (
+          <div style={{ fontSize: 12.5, marginTop: 8, color: C.red, fontWeight: 700 }}>
+            ⚠️ Este mes lo que ganaste no alcanza para tu aporte a la casa: faltan {money(s.info.short)}.
+          </div>
+        )}
         <div style={{ display: "flex", gap: 2, height: 14, marginTop: 12 }} role="img" aria-label={segs.map((x) => `${x.name} ${money(x.value)}`).join(", ")}>
           {segs.map((x, i) => (
             <div
@@ -463,6 +595,18 @@ export function MiPlata({ userId }: { userId: string }) {
               <span style={{ fontWeight: 800, fontSize: 13.5 }}>{text}</span>
             </button>
           ))}
+        </div>
+      )}
+
+      {s.isCurrent && s.info?.estimated && (
+        <div className="ala-card" style={{ ...card, background: C.blueSoft }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>💼 ¿Cuánto {s.info.income != null ? "ganaste" : "te quedó libre"} en {MONTHS[month.getMonth()]}?</div>
+          <div style={{ fontSize: 13, color: C.textMuted, margin: "4px 0 10px", lineHeight: 1.4 }}>
+            Tu {s.info.income != null ? "sueldo" : "monto libre"} cambia de un mes a otro. Mientras no me digas, calculo con {money(s.info.income ?? s.info.free)}.
+          </div>
+          <button className="ala-btn-primary ala-press" onClick={() => setSheet("month")} style={{ padding: "10px 16px" }}>
+            Anotar el de este mes
+          </button>
         </div>
       )}
 
@@ -682,6 +826,11 @@ export function MiPlata({ userId }: { userId: string }) {
       {sheet === "budget" && (
         <Sheet title="Lo libre del mes" onClose={() => setSheet(null)}>
           <BudgetForm data={data} actions={actions} onDone={() => setSheet(null)} />
+        </Sheet>
+      )}
+      {sheet === "month" && (
+        <Sheet title={`Plata de ${MONTHS[month.getMonth()]}`} onClose={() => setSheet(null)}>
+          <MonthForm data={data} actions={actions} start={s.start} onDone={() => setSheet(null)} />
         </Sheet>
       )}
       {sheet === "buckets" && <BucketsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
