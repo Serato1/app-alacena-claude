@@ -394,3 +394,8 @@ alter table public.store_prices enable row level security;
 -- "Mi plata" (finanzas personales, privadas por usuario): personal_budget, personal_fixed, personal_goals,
 -- personal_moves. RLS owner_only (user_id = auth.uid()) y trigger personal_owner que fija el dueño.
 -- Ver migración personal_finance. household_interests.monthly_budget: presupuesto de comida del hogar.
+
+-- ---------------------------------------------------------------- Plata de la casa (migración house_finance)
+-- house_finance (presupuesto), house_finance_members (aporte, día y can_view por integrante), house_bills (cuentas fijas/variables)
+-- y house_bill_payments (pagos por mes; bill_id null + note 'aporte:<uid>' = aporte recibido).
+-- Acceso: can_see_house_finance(hogar) = dueño, o integrante con can_view (por defecto sí). Presupuesto, aportes y permisos: solo el dueño.

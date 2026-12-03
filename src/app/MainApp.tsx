@@ -20,6 +20,7 @@ const Mascotas = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Mas
 const Deseos = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Deseos })));
 const Actividad = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Actividad })));
 const Assistant = lazy(() => import("./Assistant").then((m) => ({ default: m.Assistant })));
+const CasaPlata = lazy(() => import("./CasaPlata").then((m) => ({ default: m.CasaPlata })));
 const Gastos = lazy(() => import("./Extras").then((m) => ({ default: m.Gastos })));
 const Ofertas = lazy(() => import("./Ofertas").then((m) => ({ default: m.Ofertas })));
 const MiPlata = lazy(() => import("./MiPlata").then((m) => ({ default: m.MiPlata })));
@@ -51,6 +52,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde" | "ofertas" | "seguimiento">("buscar");
+  const [casaView, setCasaView] = useState<"cuentas" | "compras">("cuentas");
   const [plataView, setPlataViewState] = useState<"casa" | "mia">(() => {
     try {
       return localStorage.getItem("kasa-plata-view") === "mia" ? "mia" : "casa";
@@ -250,7 +252,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
     );
   else if (tab === "plata")
     content = (
-      <Page title="Plata" subtitle={plataView === "casa" ? "Lo que gasta el hogar en compras, y cuánto pueden ahorrar." : "Tu cuenta personal. 🔒 Solo tú la ves."}>
+      <Page title="Plata" subtitle={plataView === "casa" ? "El presupuesto del hogar: aportes, cuentas y lo que queda." : "Tu cuenta personal. 🔒 Solo tú la ves."}>
         <Segmented
           value={plataView}
           onChange={setPlataView}
@@ -262,10 +264,24 @@ export function MainApp({ householdId, session }: { householdId: string; session
         <div className="ala-view" key={plataView}>
           {plataView === "casa" ? (
             <>
-              <div style={{ fontSize: 13, color: C.textMuted, margin: "0 4px 12px", lineHeight: 1.45 }}>
-                Supermercado, feria y compras del hogar. <b>Lo ven todos los de la casa.</b> Se arma solo con lo que marcan como comprado y las boletas que escanean.
-              </div>
-              <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
+              <Segmented
+                value={casaView}
+                onChange={setCasaView}
+                options={[
+                  { id: "cuentas", label: "📋 Presupuesto" },
+                  { id: "compras", label: "🛒 Compras del súper" },
+                ]}
+              />
+              {casaView === "cuentas" ? (
+                <CasaPlata householdId={householdId} ownerId={active?.owner_id ?? null} userId={session.user.id} purchases={data.purchases} />
+              ) : (
+                <>
+                  <div style={{ fontSize: 13, color: C.textMuted, margin: "0 4px 12px", lineHeight: 1.45 }}>
+                    Análisis de lo que compran: se arma solo con lo que marcan como comprado y las boletas que escanean.
+                  </div>
+                  <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
+                </>
+              )}
             </>
           ) : (
             <>
