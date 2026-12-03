@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { activeCountry } from "../lib/country";
 import { play } from "../lib/sound";
 
-const KEY = "kasa-recorrido-v1";
+const KEY = "kasa-recorrido-v2"; // v2: Plata de la casa, Mía y Guía
 
 export function tourPending(): boolean {
   try {
@@ -23,7 +23,7 @@ function markSeen() {
 
 type Slide = { emoji: string; title: string; text: string; tip: string; bg: string };
 
-export function Tour({ onClose, name }: { onClose: () => void; name: string | null }) {
+export function Tour({ onClose, name, onGuide }: { onClose: () => void; name: string | null; onGuide?: () => void }) {
   const c = activeCountry();
   const slides: Slide[] = [
     {
@@ -48,11 +48,18 @@ export function Tour({ onClose, name }: { onClose: () => void; name: string | nu
       bg: "linear-gradient(160deg, #f97316, #e11d48)",
     },
     {
-      emoji: "💰",
-      title: "Plata de la casa y la tuya",
-      text: "En “Plata” ven juntos cuánto gasta el hogar y cuánto pueden ahorrar. Y cada uno tiene su parte privada: tu sueldo, tus tarjetas, tus gastos y tus metas.",
-      tip: "🔒 “Mía” solo la ves tú. Nadie más del hogar puede verla.",
+      emoji: "🏠",
+      title: "La plata de la casa",
+      text: "En Plata → De la casa anotan el presupuesto, cuánto pone cada uno y los gastos fijos (arriendo, luz, agua…). Marcan cada cuenta al pagarla y ven al tiro qué falta pagar y cuánto queda.",
+      tip: "Quien administra el hogar elige quién puede ver estas cuentas.",
       bg: "linear-gradient(160deg, #10b981, #065f46)",
+    },
+    {
+      emoji: "👛",
+      title: "Tu plata, solo tuya",
+      text: "En Plata → Mía llevas tu sueldo (aunque cambie cada mes), lo que te queda libre, tus gastos, tarjetas y metas de ahorro. Si quieres, tus compras del banco se anotan solas.",
+      tip: "🔒 “Mía” solo la ves tú. Nadie más del hogar puede verla.",
+      bg: "linear-gradient(160deg, #ec4899, #9d174d)",
     },
     {
       emoji: "✨",
@@ -60,6 +67,13 @@ export function Tour({ onClose, name }: { onClose: () => void; name: string | nu
       text: "Háblale o escríbele como a una persona: “¿dónde está más barato el aceite?”, “se acabó el café”, “avísame si baja la freidora”.",
       tip: "Toca el botón ✨ en cualquier pantalla.",
       bg: "linear-gradient(160deg, #8b5cf6, #4c1d95)",
+    },
+    {
+      emoji: "📖",
+      title: "¿Dudas? Está todo en la Guía",
+      text: "Cada función de Kasa está explicada paso a paso en la Guía. Puedes volver a leerla cuando quieras.",
+      tip: "Está en Más → 📖 Guía de Kasa, y en el “¿Cómo funciona?” de cada sección.",
+      bg: "linear-gradient(160deg, #0ea5e9, #075985)",
     },
   ];
   const [i, setI] = useState(0);
@@ -102,6 +116,18 @@ export function Tour({ onClose, name }: { onClose: () => void; name: string | nu
         <h2>{s.title}</h2>
         <p>{s.text}</p>
         <div className="ala-tour-tip">💡 {s.tip}</div>
+        {i === slides.length - 1 && onGuide && (
+          <button
+            className="ala-press"
+            onClick={() => {
+              close();
+              onGuide();
+            }}
+            style={{ marginTop: 16, border: "2px solid rgba(255,255,255,.8)", background: "transparent", color: "#fff", borderRadius: 14, padding: "10px 18px", fontWeight: 800, fontSize: 15, cursor: "pointer" }}
+          >
+            📖 Abrir la guía ahora
+          </button>
+        )}
       </div>
       <div className="ala-tour-foot">
         <div className="ala-tour-dots" aria-hidden="true">

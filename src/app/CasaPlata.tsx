@@ -29,7 +29,7 @@ const payDayText = (d: number | null) => (d == null ? "" : d === 0 ? "el último
 export function CasaPlata({ householdId, ownerId, userId, purchases }: { householdId: string; ownerId: string | null; userId: string; purchases: Purchase[] }) {
   const { data, loaded, error, actions } = useHouseFinance(householdId, ownerId);
   const [offset, setOffset] = useState(0);
-  const [sheet, setSheet] = useState<null | { bill?: HouseBill | null; pay?: HouseBill } | "settings" | "access">(null);
+  const [sheet, setSheet] = useState<null | { bill?: HouseBill | null; kind?: "fijo" | "variable"; pay?: HouseBill; detail?: HouseBill } | "settings" | "access">(null);
   const now = new Date();
   const monthDate = new Date(now.getFullYear(), now.getMonth() - offset, 1);
   const month = monthOf(monthDate.getTime());
@@ -37,6 +37,26 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
   const purchasesTotal = useMemo(() => purchases.filter((p) => monthOf(p.boughtAt) === month).reduce((a, p) => a + (p.total || 0), 0), [purchases, month]);
   const s = useMemo(() => houseMonth(data, month, purchasesTotal), [data, month, purchasesTotal]);
   const owner = !!data.access?.owner;
+  const today = now.getDate();
+  const fixed = s.bills.filter((b) => b.kind === "fijo");
+  const variable = s.bills.filter((b) => b.kind === "variable");
+  const dueInfo = (b: (typeof fixed)[number]) => {
+    if (!isCurrent || !b.dueDay) return null;
+    const diff = b.dueDay - today;
+    return diff < 0 ? { text: `Venció el ${b.dueDay}`, tone: "red" as const } : diff === 0 ? { text: "Vence hoy", tone: "red" as const } : diff <= 3 ? { text: `Vence en ${diff} ${diff === 1 ? "día" : "días"} (el ${b.dueDay})`, tone: "gold" as const } : { text: `Vence el ${b.dueDay}`, tone: "muted" as const };
+  };
+  const fixedPending = fixed.filter((b) => !b.paid).sort((x, y) => (x.dueDay ?? 99) - (y.dueDay ?? 99));
+  const fixedPaid = fixed.filter((b) => b.paid);
+  const overdue = fixedPending.filter((b) => dueInfo(b)?.tone === "red");
+  const fixedPlanned = fixed.reduce((a, b) => a + b.amount, 0);
+  const fixedPaidTotal = fixed.reduce((a, b) => a + Math.min(b.manual, b.amount), 0);
+  const fixedDueTotal = fixed.reduce((a, b) => a + Math.max(0, b.amount - b.manual), 0);
+  const togglePaid = (b: (typeof fixed)[number]) => {
+    vibrate(10);
+    if (b.paid) {
+      if (window.confirm(`¿Desmarcar ${b.name} como pagada?`)) b.payments.forEach((x) => void actions.removePayment(x.id));
+    } else void actions.addPayment({ billId: b.id, month, amount: Math.max(1, b.amount - b.manual) });
+  };
 
   if (!loaded) return <div style={{ padding: 30, textAlign: "center", color: C.textMuted }}>Cargando…</div>;
   if (!data.access?.canView)
@@ -118,7 +138,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
             </div>
             {isCurrent && s.fixedPending.length > 0 && (
               <div style={{ fontSize: 13, marginTop: 10, padding: "8px 10px", borderRadius: 12, background: C.goldSoft, lineHeight: 1.4 }}>
-                Falta pagar: {s.fixedPending.map((b) => `${b.emoji} ${b.name}`).join(", ")} ({money(s.fixedPending.reduce((a, b) => a + Math.max(0, b.amount - b.manual), 0))}).
+                {overdue.length > 0 ? `⚠️ Atrasada${overdue.length > 1 ? "s" : ""}: ${overdue.map((b) => b.name).join(", ")}. ` : ""}Falta pagar {s.fixedPending.length} {s.fixedPending.length === 1 ? "cuenta fija" : "cuentas fijas"}: {money(fixedDueTotal)}.
               </div>
             )}
             {data.budget != null && s.contributions > 0 && Math.abs(s.contributions - data.budget) >= 1 && (
@@ -128,57 +148,75 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
             )}
           </div>
 
-          {/* ---------- Cuentas ---------- */}
+          {/* ---------- Gastos fijos ---------- */}
           <Section
-            title="Cuentas del mes"
+            title="📌 Gastos fijos del mes"
             right={
               <button className="ala-link" onClick={() => setSheet({ bill: null })} style={{ fontSize: 12.5 }}>
                 + Agregar
               </button>
             }
           >
-            {s.bills.length === 0 && <div style={muted}>Aún no hay cuentas. Agrega el arriendo, la luz, el súper…</div>}
-            {s.bills.map((b) => {
+            {fixed.length === 0 ? (
+              <div style={muted}>Arriendo, gastos comunes, luz, agua, internet… Agrega cada uno con su monto y el día que vence.</div>
+            ) : (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+                  <Mini title={`✓ Pagado (${fixedPaid.length}/${fixed.length})`} value={money(fixedPaidTotal)} />
+                  <Mini title="⏳ Falta pagar" value={money(fixedDueTotal)} warn={overdue.length > 0} />
+                </div>
+                <div style={{ height: 8, background: C.segBg, borderRadius: 4, overflow: "hidden", marginBottom: 6 }}>
+                  <div className="ala-bar" style={{ width: `${fixedPlanned ? Math.min(100, (fixedPaidTotal / fixedPlanned) * 100) : 0}%`, height: "100%", background: C.green, borderRadius: "0 4px 4px 0" }} />
+                </div>
+                {fixedPending.length > 0 && (
+                  <>
+                    <div style={{ ...label, fontSize: 11, margin: "12px 0 2px" }}>Falta pagar</div>
+                    {fixedPending.map((b) => (
+                      <FixedRow key={b.id} b={b} due={dueInfo(b)} nameOf={nameOf} onToggle={() => togglePaid(b)} onOpen={() => setSheet({ detail: b })} disabled={!isCurrent} />
+                    ))}
+                  </>
+                )}
+                {fixedPaid.length > 0 && (
+                  <>
+                    <div style={{ ...label, fontSize: 11, margin: "12px 0 2px" }}>Pagadas</div>
+                    {fixedPaid.map((b) => (
+                      <FixedRow key={b.id} b={b} due={null} nameOf={nameOf} onToggle={() => togglePaid(b)} onOpen={() => setSheet({ detail: b })} />
+                    ))}
+                  </>
+                )}
+                <div style={{ ...muted, marginTop: 8 }}>Toca el círculo cuando la paguen. Toca el nombre para ver el detalle, pagar otro monto o editarla.</div>
+              </>
+            )}
+          </Section>
+
+          {/* ---------- Gastos variables ---------- */}
+          <Section
+            title="📊 Gastos variables"
+            right={
+              <button className="ala-link" onClick={() => setSheet({ bill: null, kind: "variable" })} style={{ fontSize: 12.5 }}>
+                + Agregar
+              </button>
+            }
+          >
+            {variable.length === 0 && <div style={muted}>Súper, feria, pasajes, mascotas: lo que se va gastando de a poco durante el mes, con un tope.</div>}
+            {variable.map((b) => {
               const p = b.amount > 0 ? Math.min(100, (b.spent / b.amount) * 100) : 0;
               return (
-                <div key={b.id} style={{ ...row, alignItems: b.kind === "variable" ? "flex-start" : "center" }}>
-                  {b.kind === "fijo" ? (
-                    <button
-                      aria-label={b.paid ? `Marcar ${b.name} como no pagada` : `Marcar ${b.name} como pagada`}
-                      disabled={!isCurrent && !b.paid}
-                      onClick={() => {
-                        vibrate(10);
-                        if (b.paid) {
-                          if (window.confirm(`¿Desmarcar ${b.name} como pagada?`)) b.payments.forEach((x) => void actions.removePayment(x.id));
-                        } else void actions.addPayment({ billId: b.id, month, amount: Math.max(1, b.amount - b.manual) });
-                      }}
-                      style={{ width: 28, height: 28, borderRadius: 99, border: `2px solid ${b.paid ? C.green : C.border}`, background: b.paid ? C.green : "transparent", color: "#fff", fontWeight: 900, cursor: "pointer", flexShrink: 0 }}
-                    >
-                      {b.paid ? "✓" : ""}
-                    </button>
-                  ) : (
-                    <span style={{ fontSize: 20, width: 28, textAlign: "center", flexShrink: 0 }}>{b.emoji}</span>
-                  )}
-                  <button onClick={() => setSheet({ bill: b })} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: 0, textAlign: "left", color: C.text, cursor: "pointer" }}>
-                    <div style={{ fontWeight: 700, fontSize: 14.5, textDecoration: b.kind === "fijo" && b.paid ? "line-through" : "none", color: b.kind === "fijo" && b.paid ? C.textMuted : C.text }}>
-                      {b.kind === "fijo" ? `${b.emoji} ` : ""}
-                      {b.name}
-                    </div>
+                <div key={b.id} style={{ ...row, alignItems: "flex-start" }}>
+                  <span style={{ fontSize: 20, width: 28, textAlign: "center", flexShrink: 0 }}>{b.emoji}</span>
+                  <button onClick={() => setSheet({ pay: b })} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: 0, textAlign: "left", color: C.text, cursor: "pointer" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>{b.name}</div>
                     <div style={{ fontSize: 12, color: C.textMuted }}>
-                      {b.kind === "fijo"
-                        ? [b.paid && b.payments[0] ? `Pagó ${nameOf(b.payments[0].paidBy)}` : b.dueDay ? `Vence el ${b.dueDay}` : "Cuenta fija", b.account].filter(Boolean).join(" · ")
-                        : [`${money(b.spent)} de ${money(b.amount)}`, b.auto > 0 ? `${money(b.auto)} de compras registradas` : b.linkPurchases ? "suma solo las compras registradas" : null, b.account].filter(Boolean).join(" · ")}
+                      {[`${money(b.spent)} de ${money(b.amount)}`, b.over > 0 ? null : `quedan ${money(b.amount - b.spent)}`, b.auto > 0 ? `${money(b.auto)} de compras registradas` : null, b.account].filter(Boolean).join(" · ")}
                     </div>
-                    {b.kind === "variable" && (
-                      <div style={{ height: 7, background: C.segBg, borderRadius: 4, marginTop: 5, overflow: "hidden" }}>
-                        <div className="ala-bar" style={{ width: `${Math.max(p, b.spent > 0 ? 2 : 0)}%`, height: "100%", background: b.over > 0 ? C.red : p >= 80 ? C.gold : C.clay, borderRadius: "0 4px 4px 0" }} />
-                      </div>
-                    )}
+                    <div style={{ height: 7, background: C.segBg, borderRadius: 4, marginTop: 5, overflow: "hidden" }}>
+                      <div className="ala-bar" style={{ width: `${Math.max(p, b.spent > 0 ? 2 : 0)}%`, height: "100%", background: b.over > 0 ? C.red : p >= 80 ? C.gold : C.clay, borderRadius: "0 4px 4px 0" }} />
+                    </div>
                     {b.over > 0 && <div style={{ fontSize: 11.5, color: C.red, fontWeight: 700, marginTop: 3 }}>Se pasó por {money(b.over)}</div>}
                   </button>
                   <div style={{ display: "grid", justifyItems: "end", gap: 4 }}>
                     <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>{money(b.amount)}</span>
-                    {b.kind === "variable" && isCurrent && (
+                    {isCurrent && (
                       <button className="ala-chip" onClick={() => setSheet({ pay: b })} style={{ padding: "3px 9px", fontSize: 12 }}>
                         + Anotar
                       </button>
@@ -187,7 +225,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                 </div>
               );
             })}
-            {s.bills.length > 0 && <div style={{ ...muted, marginTop: 8 }}>Las fijas se marcan con el círculo al pagarlas. En las variables (súper, feria…) anota lo que van gastando. Toca una cuenta para cambiarla.</div>}
+            {variable.length > 0 && <div style={{ ...muted, marginTop: 8 }}>Anota lo que van gastando con “+ Anotar”. Toca una para ver lo anotado o editarla.</div>}
           </Section>
 
           {/* ---------- Aportes ---------- */}
@@ -259,9 +297,99 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
 
       {sheet === "settings" && <SettingsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "access" && <AccessSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
-      {sheet && typeof sheet === "object" && "bill" in sheet && <BillSheet bill={sheet.bill ?? null} actions={actions} onClose={() => setSheet(null)} />}
-      {sheet && typeof sheet === "object" && sheet.pay && <PaySheet bill={sheet.pay} entries={s.bills.find((b) => b.id === sheet.pay!.id)?.payments ?? []} nameOf={nameOf} month={month} actions={actions} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === "object" && "bill" in sheet && <BillSheet bill={sheet.bill ?? null} defaultKind={sheet.kind} actions={actions} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === "object" && sheet.detail && (() => {
+        const b = s.bills.find((x) => x.id === sheet.detail!.id);
+        return b ? <FixedDetail b={b} due={dueInfo(b)} month={month} isCurrent={isCurrent} nameOf={nameOf} actions={actions} onEdit={() => setSheet({ bill: b })} onClose={() => setSheet(null)} /> : null;
+      })()}
+      {sheet && typeof sheet === "object" && sheet.pay && <PaySheet onEdit={() => setSheet({ bill: sheet.pay })} bill={sheet.pay} entries={s.bills.find((b) => b.id === sheet.pay!.id)?.payments ?? []} nameOf={nameOf} month={month} actions={actions} onClose={() => setSheet(null)} />}
     </div>
+  );
+}
+
+type BillMonth = ReturnType<typeof houseMonth>["bills"][number];
+type Due = { text: string; tone: "red" | "gold" | "muted" } | null;
+const toneColor = (t: "red" | "gold" | "muted") => (t === "red" ? C.red : t === "gold" ? C.gold : C.textMuted);
+
+function FixedRow({ b, due, nameOf, onToggle, onOpen, disabled }: { b: BillMonth; due: Due; nameOf: (id: string | null) => string; onToggle: () => void; onOpen: () => void; disabled?: boolean }) {
+  const partial = !b.paid && b.manual > 0;
+  const last = b.payments[0];
+  return (
+    <div style={row}>
+      <button
+        aria-label={b.paid ? `Marcar ${b.name} como no pagada` : `Marcar ${b.name} como pagada`}
+        disabled={disabled && !b.paid}
+        onClick={onToggle}
+        style={{ width: 28, height: 28, borderRadius: 99, border: `2px solid ${b.paid ? C.green : due?.tone === "red" ? C.red : C.border}`, background: b.paid ? C.green : "transparent", color: "#fff", fontWeight: 900, cursor: "pointer", flexShrink: 0 }}
+      >
+        {b.paid ? "✓" : ""}
+      </button>
+      <button onClick={onOpen} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: 0, textAlign: "left", color: C.text, cursor: "pointer" }}>
+        <div style={{ fontWeight: 700, fontSize: 14.5, color: b.paid ? C.textMuted : C.text }}>
+          {b.emoji} {b.name}
+        </div>
+        <div style={{ fontSize: 12, color: b.paid ? C.textMuted : due ? toneColor(due.tone) : C.textMuted, fontWeight: due && due.tone !== "muted" && !b.paid ? 700 : 400 }}>
+          {b.paid && last
+            ? `✓ Pagó ${nameOf(last.paidBy)} el ${new Date(last.paidAt).toLocaleDateString("es-CL", { day: "numeric", month: "short" })}`
+            : [partial ? `Pagado ${money(b.manual)}, faltan ${money(b.amount - b.manual)}` : null, due?.text ?? "Sin fecha de vencimiento", b.account].filter(Boolean).join(" · ")}
+        </div>
+        {b.detail && <div style={{ fontSize: 11.5, color: C.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.detail}</div>}
+      </button>
+      <span style={{ fontWeight: 800, whiteSpace: "nowrap", color: b.paid ? C.textMuted : C.text }}>{money(b.amount)}</span>
+    </div>
+  );
+}
+
+function FixedDetail({ b, due, month, isCurrent, nameOf, actions, onEdit, onClose }: { b: BillMonth; due: Due; month: string; isCurrent: boolean; nameOf: (id: string | null) => string; actions: HouseActions; onEdit: () => void; onClose: () => void }) {
+  const [other, setOther] = useState("");
+  const left = Math.max(0, b.amount - b.manual);
+  return (
+    <Sheet title={`${b.emoji} ${b.name}`} onClose={onClose}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+        <Mini title="Monto del mes" value={money(b.amount)} />
+        <Mini title={b.paid ? "Estado" : "Falta pagar"} value={b.paid ? "✓ Pagada" : money(left)} warn={!b.paid && due?.tone === "red"} />
+      </div>
+      <div style={{ ...muted, marginBottom: 10 }}>
+        {[b.dueDay ? `Vence el día ${b.dueDay} de cada mes` : "Sin fecha de vencimiento", b.account ? `Se paga con ${b.account}` : null].filter(Boolean).join(" · ")}
+        {!b.paid && due && due.tone !== "muted" ? <b style={{ color: toneColor(due.tone) }}> · {due.text}</b> : null}
+      </div>
+      {b.detail && <div style={{ fontSize: 13.5, background: C.segBg, borderRadius: 10, padding: "8px 10px", marginBottom: 12, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{b.detail}</div>}
+      {!b.paid && isCurrent && (
+        <>
+          <button className="ala-btn-primary ala-press" onClick={() => { vibrate(10); void actions.addPayment({ billId: b.id, month, amount: Math.max(1, left) }); onClose(); }} style={{ width: "100%", padding: 12, marginBottom: 8 }}>
+            ✓ Marcar pagada ({money(left)})
+          </button>
+          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+            <div style={{ flex: 1 }}>
+              <AmountInput value={other} onChange={setOther} placeholder="Pagué otro monto…" />
+            </div>
+            <button className="ala-btn-secondary" disabled={!(parseAmount(other) > 0)} onClick={() => { void actions.addPayment({ billId: b.id, month, amount: parseAmount(other), note: "Pago parcial o distinto" }); onClose(); }} style={{ padding: "0 14px" }}>
+              Anotar
+            </button>
+          </div>
+        </>
+      )}
+      {b.payments.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ ...label, marginBottom: 4 }}>Pagos de este mes</div>
+          {b.payments.map((p) => (
+            <div key={p.id} style={{ ...row, padding: "6px 0", fontSize: 13.5 }}>
+              <span style={{ flex: 1 }}>
+                {nameOf(p.paidBy)}
+                <span style={{ display: "block", fontSize: 11.5, color: C.textMuted }}>{new Date(p.paidAt).toLocaleDateString("es-CL", { day: "numeric", month: "long" })}{p.note ? ` · ${p.note}` : ""}</span>
+              </span>
+              <b>{money(p.amount)}</b>
+              <button aria-label="Borrar pago" onClick={() => window.confirm("¿Borrar este pago?") && void actions.removePayment(p.id)} style={{ border: "none", background: "transparent", color: C.textMuted, cursor: "pointer" }}>
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <button className="ala-link" onClick={onEdit} style={{ fontSize: 13.5 }}>
+        ✏️ Editar cuenta (nombre, monto, vencimiento, detalle)
+      </button>
+    </Sheet>
   );
 }
 
@@ -353,11 +481,12 @@ function AccessSheet({ data, actions, onClose }: { data: HouseData; actions: Hou
   );
 }
 
-function BillSheet({ bill, actions, onClose }: { bill: HouseBill | null; actions: HouseActions; onClose: () => void }) {
+function BillSheet({ bill, defaultKind, actions, onClose }: { bill: HouseBill | null; defaultKind?: "fijo" | "variable"; actions: HouseActions; onClose: () => void }) {
   const [name, setName] = useState(bill?.name ?? "");
   const [emoji, setEmoji] = useState(bill?.emoji ?? "🧾");
   const [amount, setAmount] = useState(bill ? String(bill.amount) : "");
-  const [kind, setKind] = useState<"fijo" | "variable">(bill?.kind ?? "fijo");
+  const [kind, setKind] = useState<"fijo" | "variable">(bill?.kind ?? defaultKind ?? "fijo");
+  const [detail, setDetail] = useState(bill?.detail ?? "");
   const [link, setLink] = useState(bill?.linkPurchases ?? false);
   const [dueDay, setDueDay] = useState(bill?.dueDay ? String(bill.dueDay) : "");
   const [account, setAccount] = useState(bill?.account ?? "");
@@ -389,6 +518,15 @@ function BillSheet({ bill, actions, onClose }: { bill: HouseBill | null; actions
           <span>Sumar solas las compras que registran en Kasa (lista, modo súper y boletas)</span>
         </label>
       )}
+      <textarea
+        className="ala-input"
+        placeholder="Detalle (opcional): n° de cliente, dónde se paga, qué incluye…"
+        value={detail}
+        maxLength={300}
+        onChange={(e) => setDetail(e.target.value)}
+        rows={2}
+        style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, resize: "vertical", fontFamily: "inherit" }}
+      />
       <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
         {kind === "fijo" && <input className="ala-input" inputMode="numeric" placeholder="Vence el día…" value={dueDay} onChange={(e) => setDueDay(e.target.value.replace(/\D/g, "").slice(0, 2))} style={{ flex: 1, width: 0 }} />}
         <input className="ala-input" placeholder="Se paga con… (ej: Falabella)" value={account} maxLength={60} onChange={(e) => setAccount(e.target.value)} style={{ flex: 1.4, width: 0 }} />
@@ -399,7 +537,7 @@ function BillSheet({ bill, actions, onClose }: { bill: HouseBill | null; actions
         onClick={async () => {
           setBusy(true);
           const d = Number(dueDay);
-          const done = await actions.saveBill({ id: bill?.id, name, emoji, amount: parseAmount(amount), kind, linkPurchases: kind === "variable" && link, dueDay: kind === "fijo" && d >= 1 && d <= 31 ? d : null, account: account || null });
+          const done = await actions.saveBill({ id: bill?.id, name, emoji, amount: parseAmount(amount), kind, linkPurchases: kind === "variable" && link, dueDay: kind === "fijo" && d >= 1 && d <= 31 ? d : null, account: account || null, detail: detail.trim() || null });
           setBusy(false);
           if (done) onClose();
         }}
@@ -424,12 +562,13 @@ function BillSheet({ bill, actions, onClose }: { bill: HouseBill | null; actions
   );
 }
 
-function PaySheet({ bill, entries, nameOf, month, actions, onClose }: { bill: HouseBill; entries: HousePayment[]; nameOf: (id: string | null) => string; month: string; actions: HouseActions; onClose: () => void }) {
+function PaySheet({ bill, entries, nameOf, month, actions, onClose, onEdit }: { onEdit: () => void; bill: HouseBill; entries: HousePayment[]; nameOf: (id: string | null) => string; month: string; actions: HouseActions; onClose: () => void }) {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <Sheet title={`${bill.emoji} ${bill.name}`} onClose={onClose}>
+      {bill.detail && <div style={{ ...muted, background: C.segBg, borderRadius: 10, padding: "8px 10px", marginBottom: 10 }}>{bill.detail}</div>}
       <div style={{ ...muted, marginBottom: 8 }}>¿Cuánto gastaron?</div>
       <AmountInput value={amount} onChange={setAmount} autoFocus big />
       <input className="ala-input" placeholder="Nota (opcional)" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} style={{ width: "100%", boxSizing: "border-box", margin: "8px 0 14px" }} />
@@ -448,7 +587,7 @@ function PaySheet({ bill, entries, nameOf, month, actions, onClose }: { bill: Ho
       </button>
       {entries.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ ...label, marginBottom: 4 }}>Anotado este mes</div>
+          <div style={{ ...label, marginBottom: 4 }}>Anotado este mes · {money(entries.reduce((a, e) => a + e.amount, 0))} de {money(bill.amount)}</div>
           {entries.map((e) => (
             <div key={e.id} style={{ ...row, padding: "6px 0", fontSize: 13.5 }}>
               <span style={{ flex: 1 }}>
@@ -465,6 +604,9 @@ function PaySheet({ bill, entries, nameOf, month, actions, onClose }: { bill: Ho
           ))}
         </div>
       )}
+      <button className="ala-link" onClick={onEdit} style={{ marginTop: 14, fontSize: 13.5 }}>
+        ✏️ Editar esta cuenta
+      </button>
     </Sheet>
   );
 }

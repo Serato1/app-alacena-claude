@@ -20,6 +20,7 @@ const Mascotas = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Mas
 const Deseos = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Deseos })));
 const Actividad = lazy(() => import("./tabs/Hogar").then((m) => ({ default: m.Actividad })));
 const Assistant = lazy(() => import("./Assistant").then((m) => ({ default: m.Assistant })));
+const Guia = lazy(() => import("./Guia").then((m) => ({ default: m.Guia })));
 const CasaPlata = lazy(() => import("./CasaPlata").then((m) => ({ default: m.CasaPlata })));
 const Gastos = lazy(() => import("./Extras").then((m) => ({ default: m.Gastos })));
 const Ofertas = lazy(() => import("./Ofertas").then((m) => ({ default: m.Ofertas })));
@@ -39,9 +40,20 @@ import { Tour, tourPending } from "./Tour";
 import { activeCountry, detectCountryOnline, detectedCountry, setActiveCountry } from "../lib/country";
 import { formatMoney } from "../../shared/countries";
 import { setUnitMoney } from "../../shared/units";
+import type { GuideTopicId } from "./Guia";
+
+function HowItWorks({ onClick, text = "¿Cómo funciona esto?" }: { onClick: () => void; text?: string }) {
+  return (
+    <div style={{ textAlign: "center", margin: "4px 0 14px" }}>
+      <button className="ala-link" onClick={onClick} style={{ fontSize: 13.5 }}>
+        📖 {text}
+      </button>
+    </div>
+  );
+}
 
 export type Tab = "inicio" | "lista" | "despensa" | "precios" | "ofertas" | "plata" | "mas";
-export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata";
+export type MoreView = null | "mascotas" | "deseos" | "actividad" | "ia" | "gastos" | "seguimiento" | "memoria" | "miplata" | "guia";
 
 export function MainApp({ householdId, session }: { householdId: string; session: Session }) {
   const ui = useSessionUI();
@@ -52,6 +64,11 @@ export function MainApp({ householdId, session }: { householdId: string; session
   const [tab, setTab] = useState<Tab>("inicio");
   const [more, setMore] = useState<MoreView>(null);
   const [preciosView, setPreciosView] = useState<"buscar" | "donde" | "ofertas" | "seguimiento">("buscar");
+  const [guideTopic, setGuideTopic] = useState<GuideTopicId | null>(null);
+  const openGuide = (t: GuideTopicId | null = null) => {
+    setGuideTopic(t);
+    go("mas", "guia");
+  };
   const [casaView, setCasaView] = useState<"cuentas" | "compras">("cuentas");
   const [plataView, setPlataViewState] = useState<"casa" | "mia">(() => {
     try {
@@ -213,12 +230,14 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
         <Lista data={data} actions={actions} onScanReceipt={scanReceipt} />
+        <HowItWorks onClick={() => openGuide("lista")} />
       </Page>
     );
   else if (tab === "despensa")
     content = (
       <Page title="Despensa" subtitle="Lo que tienes guardado en casa.">
         <Despensa data={data} actions={actions} />
+        <HowItWorks onClick={() => openGuide("despensa")} />
       </Page>
     );
   else if (tab === "precios")
@@ -248,6 +267,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
             </>
           )}
         </div>
+        <HowItWorks onClick={() => openGuide(preciosView === "ofertas" || preciosView === "seguimiento" ? "ofertas" : "precios")} />
       </Page>
     );
   else if (tab === "plata")
@@ -282,6 +302,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
                   <Gastos data={data} actions={actions} onScanReceipt={scanReceipt} onAssistant={(ask) => setAssistant({ ask })} />
                 </>
               )}
+              <HowItWorks onClick={() => openGuide(casaView === "cuentas" ? "gastos-fijos" : "compras")} />
             </>
           ) : (
             <>
@@ -289,6 +310,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
                 Tu sueldo, lo que pones para la casa y lo que te queda libre para tus gastos y ahorros. <b>Nadie más del hogar lo ve.</b>
               </div>
               <MiPlata userId={session.user.id} />
+              <HowItWorks onClick={() => openGuide("mia")} />
             </>
           )}
         </div>
@@ -298,6 +320,13 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Lo que Kasa recuerda" subtitle="Datos de tu hogar que el asistente usa para ayudarte mejor." onBack={() => setMore(null)}>
         <MemoryList data={data} actions={actions} />
+      </Page>
+    );
+  else if (more === "guia")
+    content = (
+      <Page title="📖 Guía de Kasa" subtitle="Cómo funciona cada cosa, paso a paso." onBack={() => setMore(null)}>
+        <Guia initial={guideTopic} />
+        <HowItWorks text="Ver de nuevo el recorrido de bienvenida" onClick={() => setTour(true)} />
       </Page>
     );
   else if (more === "mascotas")
@@ -348,6 +377,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
     content = (
       <Page title="Más" subtitle={`${active ? `Hogar: ${active.name} · ` : ""}${country.flag} ${country.name}`}>
         <MenuGroup>
+          <MenuItem icon="📖" title="Guía de Kasa" desc="Cómo funciona cada cosa, paso a paso" onClick={() => openGuide(null)} />
           <MenuItem
             icon="🧠"
             title="Lo que Kasa recuerda"
@@ -360,7 +390,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
           <MenuItem icon="✨" title="Asistente con IA" desc="Cómo activarlo gratis" onClick={() => setMore("ia")} />
         </MenuGroup>
         <MenuGroup>
-          <MenuItem icon="🎓" title="Cómo usar Kasa" desc="Ver el recorrido de bienvenida" onClick={() => setTour(true)} />
+          <MenuItem icon="🎓" title="Recorrido de bienvenida" desc="Verlo de nuevo" onClick={() => setTour(true)} />
           <MenuItem icon="👨‍👩‍👧" title="Hogares e invitaciones" desc="Invitar a tu familia, cambiar de hogar" onClick={ui.openManage} />
           <NotifyButton />
           <ThemeRow />
@@ -449,7 +479,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
 
       <TabBar tab={tab} onGo={go} counts={{ lista: data.shopping.length, ofertas: newOffers }} />
 
-      {tour && !editingProfile && <Tour name={profile?.name ?? null} onClose={() => setTour(false)} />}
+      {tour && !editingProfile && <Tour name={profile?.name ?? null} onClose={() => setTour(false)} onGuide={() => openGuide(null)} />}
       {assistant && (
         <Suspense fallback={null}>
           <Assistant data={data} actions={actions} initialAsk={assistant.ask} initialImage={assistant.image} userName={profile?.name ?? null} onClose={() => setAssistant(false)} />

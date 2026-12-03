@@ -12,6 +12,7 @@ export type HouseBill = {
   linkPurchases: boolean;
   dueDay: number | null;
   account: string | null;
+  detail: string | null;
   sort: number;
 };
 export type HousePayment = { id: string; billId: string | null; month: string; amount: number; note: string | null; paidBy: string | null; paidAt: number };
@@ -49,7 +50,7 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
       supabase.from("house_finance").select("budget").eq("household_id", householdId).maybeSingle(),
       supabase.from("house_finance_members").select("user_id,name,contribution,pay_day,can_view").eq("household_id", householdId),
       supabase.from("household_members").select("user_id,display_name").eq("household_id", householdId),
-      supabase.from("house_bills").select("id,name,emoji,amount,kind,link_purchases,due_day,account,sort").eq("household_id", householdId).order("sort").order("created_at"),
+      supabase.from("house_bills").select("id,name,emoji,amount,kind,link_purchases,due_day,account,detail,sort").eq("household_id", householdId).order("sort").order("created_at"),
       supabase.from("house_bill_payments").select("id,bill_id,month,amount,note,paid_by,paid_at").eq("household_id", householdId).gte("month", since).order("paid_at", { ascending: false }),
     ]);
     const err = hf.error || hfm.error || hm.error || bills.error || pays.error;
@@ -80,7 +81,7 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
       members,
       bills: (bills.data ?? [])
         .filter((b) => !billIds.has(b.id) && billIds.add(b.id))
-        .map((b) => ({ id: b.id, name: b.name, emoji: b.emoji, amount: Number(b.amount), kind: b.kind, linkPurchases: b.link_purchases, dueDay: b.due_day, account: b.account, sort: b.sort })),
+        .map((b) => ({ id: b.id, name: b.name, emoji: b.emoji, amount: Number(b.amount), kind: b.kind, linkPurchases: b.link_purchases, dueDay: b.due_day, account: b.account, detail: b.detail ?? null, sort: b.sort })),
       payments: dedupe(pays.data ?? []).map((p) => ({ id: p.id, billId: p.bill_id, month: p.month, amount: Number(p.amount), note: p.note, paidBy: p.paid_by, paidAt: Date.parse(p.paid_at) })),
     });
     setLoaded(true);
@@ -130,7 +131,7 @@ export function useHouseFinance(householdId: string, ownerId: string | null) {
         }),
       ),
     saveBill: (b: Omit<HouseBill, "id" | "sort"> & { id?: string }) => {
-      const row = { household_id: householdId, name: b.name.trim().slice(0, 60), emoji: b.emoji || "🧾", amount: b.amount, kind: b.kind, link_purchases: b.linkPurchases, due_day: b.dueDay, account: b.account?.trim() || null };
+      const row = { household_id: householdId, name: b.name.trim().slice(0, 60), emoji: b.emoji || "🧾", amount: b.amount, kind: b.kind, link_purchases: b.linkPurchases, due_day: b.dueDay, account: b.account?.trim() || null, detail: b.detail?.trim() || null };
       return b.id ? run(supabase.from("house_bills").update(row).eq("id", b.id)) : run(supabase.from("house_bills").insert({ ...row, sort: 100 }));
     },
     removeBill: (id: string) => run(supabase.from("house_bills").delete().eq("id", id)),
