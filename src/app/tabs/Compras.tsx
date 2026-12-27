@@ -200,16 +200,6 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
         />
       </QuickAdd>
 
-      <button
-        className="ala-link"
-        style={{ color: C.clay, marginTop: 10 }}
-        onClick={() => setScan(!scan)}
-      >
-        {scan
-          ? "Cerrar cámara"
-          : "📷 Agregar con la cámara (foto o código de barras)"}
-      </button>
-      {scan && <CameraCapture mode="add" onDetect={addFromCamera} />}
 
       {notice && (
         <div
@@ -220,15 +210,6 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
         </div>
       )}
 
-      <Habituales
-        data={data}
-        actions={actions}
-        lastAdded={lastAdded}
-        onAdded={(n) => {
-          setNotice(`Agregado: ${n}`);
-          setLastAdded(n);
-        }}
-      />
 
       {data.shopping.length > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "stretch", marginTop: 12 }}>
@@ -246,13 +227,8 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
           >
             📤 Compartir
           </button>
-          {onScanReceipt && <ReceiptButton onPick={onScanReceipt} compact />}
         </div>
       )}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 12px" }}>
-        <span style={{ flex: 1, fontSize: 12.5, color: C.textMuted, lineHeight: 1.35 }}>¿Compraste en la feria u otro lado?</span>
-        <ManualExpenseButton actions={actions} compact />
-      </div>
       {superMode && (
         <SuperMode
           data={data}
@@ -263,9 +239,14 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
       )}
 
       {data.shopping.length === 0 && (
-        <Empty text="No tienes nada pendiente por comprar." />
+        <Empty text="Tu lista está vacía. Escribe arriba lo que necesitas, o toca “+ Agregar” en lo que te falta en casa." />
       )}
 
+      {data.shopping.length > 0 && (
+        <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted, marginTop: 18 }}>
+          🛒 Por comprar · {data.shopping.length} {data.shopping.length === 1 ? "producto" : "productos"}
+        </div>
+      )}
       {data.shopping.length > 0 && (
         <div
           className="ala-hero"
@@ -518,9 +499,42 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
             textAlign: "center",
           }}
         >
-          Toca el círculo para pasarlo a tu alacena
+          ✓ Toca el círculo cuando lo compres: pasa solo a la despensa
         </div>
       )}
+
+      {/* Lo que falta en casa va primero si la lista está vacía; si no, debajo de la lista. */}
+      <FaltaCard data={data} actions={actions} onAdded={(m) => setNotice(m)} />
+
+      <Habituales
+        data={data}
+        actions={actions}
+        lastAdded={lastAdded}
+        onAdded={(n) => {
+          setNotice(`Agregado: ${n}`);
+          setLastAdded(n);
+        }}
+      />
+
+      <div className="ala-card" style={{ ...panel, marginTop: 14, padding: 14 }}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 8 }}>Más formas de anotar</div>
+        <div style={{ display: "grid", gap: 8 }}>
+          <button className="ala-btn-secondary ala-press" onClick={() => setScan(!scan)} style={{ padding: 11, textAlign: "left" }}>
+            {scan ? "✕ Cerrar cámara" : "📷 Agregar con la cámara (foto o código de barras)"}
+          </button>
+          {scan && <CameraCapture mode="add" onDetect={addFromCamera} />}
+          {onScanReceipt && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ flex: 1, fontSize: 13, color: C.textMuted, lineHeight: 1.35 }}>¿Ya compraste? Foto a la boleta y queda todo anotado.</span>
+              <ReceiptButton onPick={onScanReceipt} compact />
+            </div>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ flex: 1, fontSize: 13, color: C.textMuted, lineHeight: 1.35 }}>¿Compraste en la feria u otro lado? Anota solo el monto.</span>
+            <ManualExpenseButton actions={actions} compact />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1944,6 +1958,95 @@ function itemIcon(name: string, cat: string): string {
   return NAME_ICON.find(([re]) => re.test(n))?.[1] ?? CAT_ICON[cat] ?? "🛍️";
 }
 
+type Falta = { name: string; qty: number; unit: string; price: number; cat: string; why: string; hot: boolean };
+/** Lo que hay que comprar según la despensa y los hábitos del hogar: se acabó, queda poco o ya toca. */
+function FaltaCard({ data, actions, onAdded }: { data: AlacenaData; actions: Actions; onAdded: (msg: string) => void }) {
+  const habits = useMemo(() => computeHabits(data), [data]);
+  const [all, setAll] = useState(false);
+  const items = useMemo(() => {
+    const out: Falta[] = [];
+    const seen = new Set<string>();
+    const push = (f: Falta) => {
+      const k = f.name.trim().toLowerCase();
+      if (seen.has(k) || findByName(data.shopping, f.name)) return;
+      seen.add(k);
+      out.push(f);
+    };
+    // 1) Se acabó en la despensa
+    for (const p of data.pantry) if (p.qty <= 0) push({ name: p.name, qty: 1, unit: p.unit === "g" || p.unit === "ml" ? "unid" : p.unit, price: 0, cat: guessCategory(p.name).shopping, why: "Se acabó", hot: true });
+    // 2) Lo que ya toca según cada cuánto lo compran
+    for (const h of habits.items) {
+      if (h.inList) continue;
+      if (h.inPantry !== null && h.inPantry <= 0) push({ name: h.name, qty: h.qty, unit: h.unit, price: h.price, cat: h.cat, why: "Se acabó", hot: true });
+      else if (h.count >= 2 && h.dueInDays != null && h.dueInDays <= 1 && (h.inPantry === null || h.inPantry <= 1))
+        push({ name: h.name, qty: h.qty, unit: h.unit, price: h.price, cat: h.cat, why: h.everyDays ? `Lo compran cada ~${h.everyDays} días` : "Ya toca", hot: false });
+    }
+    // 3) Queda poco (1 unidad o menos de algo que se cuenta por unidades)
+    for (const p of data.pantry) if (p.qty > 0 && p.qty <= 1 && /^(unid|paquete|lata|botella|caja|bolsa)$/i.test(p.unit)) push({ name: p.name, qty: 1, unit: p.unit, price: 0, cat: guessCategory(p.name).shopping, why: "Queda poco", hot: false });
+    return out;
+  }, [data.pantry, data.shopping, habits]);
+  const add = (f: Falta) => {
+    void actions.addShopping(f.name, f.qty || 1, f.unit || "unid", f.price || 0, f.cat || "Otros");
+  };
+  const shown = all ? items : items.slice(0, 6);
+  return (
+    <div className="ala-card" style={{ ...panel, marginTop: 14, padding: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: items.length ? 6 : 0 }}>
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 16 }}>🏠 Te falta en casa</div>
+          <div style={{ fontSize: 12.5, color: C.textMuted }}>{items.length ? "Según tu despensa y lo que compran siempre." : "Revisé tu despensa: no falta nada de lo habitual. ✓"}</div>
+        </div>
+        {items.length > 1 && (
+          <button
+            className="ala-btn-primary ala-press"
+            onClick={() => {
+              items.forEach(add);
+              play("add");
+              vibrate(12);
+              onAdded(`Agregué ${items.length} productos a la lista`);
+            }}
+            style={{ padding: "8px 12px", fontSize: 13, whiteSpace: "nowrap" }}
+          >
+            + Agregar todo
+          </button>
+        )}
+      </div>
+      {shown.map((f) => (
+        <div key={f.name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.border}` }}>
+          <span style={{ fontSize: 22, width: 28, textAlign: "center" }}>{itemIcon(f.name, f.cat)}</span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: "block", fontWeight: 700, fontSize: 14.5 }}>{f.name}</span>
+            <span style={{ display: "block", fontSize: 12, fontWeight: 700, color: f.hot ? C.red : C.textMuted }}>{f.why}</span>
+          </span>
+          <button
+            className="ala-chip ala-press"
+            onClick={() => {
+              add(f);
+              play("add");
+              vibrate(10);
+              onAdded(`Agregado: ${f.name}`);
+            }}
+            style={{ padding: "6px 12px", fontWeight: 800 }}
+            aria-label={`Agregar ${f.name} a la lista`}
+          >
+            + Agregar
+          </button>
+        </div>
+      ))}
+      {items.length > 6 && (
+        <button className="ala-link" onClick={() => setAll(!all)} style={{ fontSize: 13, marginTop: 6 }}>
+          {all ? "Ver menos" : `Ver ${items.length - 6} más`}
+        </button>
+      )}
+      {!data.pantry.length && (
+        <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 6, lineHeight: 1.4 }}>
+          💡 Para que Kasa sepa qué falta, anota lo que tienes en <b>Despensa</b>. Cuando marcas algo como comprado aquí, pasa solo a la despensa.
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Recomendaciones que aprenden de los hábitos del hogar (y básicos si aún no hay historial). */
 function Habituales({ data, actions, onAdded, lastAdded }: { data: AlacenaData; actions: Actions; onAdded: (name: string) => void; lastAdded: string | null }) {
   const habits = useMemo(() => computeHabits(data), [data]);
@@ -1987,7 +2090,7 @@ function Habituales({ data, actions, onAdded, lastAdded }: { data: AlacenaData; 
         </div>
       )}
       <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted, marginBottom: 6 }}>
-        {learnedAny ? "🧠 Para ti, según tus compras" : "Básicos · un toque para agregar"}
+        {learnedAny ? "⚡ Agregar rápido · lo que más compran" : "⚡ Agregar rápido · un toque"}
       </div>
       <div className="ala-scroll-x" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "8px 4px 4px" }}>
         {items.map((it) => (

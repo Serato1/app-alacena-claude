@@ -231,7 +231,7 @@ export function MainApp({ householdId, session }: { householdId: string; session
   if (tab === "inicio") content = <Inicio data={data} actions={actions} profileName={profile?.name ?? null} onGo={go} onAssistant={(ask?: string) => setAssistant({ ask })} newOffers={newOffers} />;
   else if (tab === "lista")
     content = (
-      <Page title="Lista de compras" subtitle="Anota lo que falta. Te avisamos si ya lo tienes en casa.">
+      <Page title="Lista de compras" subtitle="Lo que hay que comprar para la casa. Kasa te avisa qué falta según tu despensa.">
         <Lista data={data} actions={actions} onScanReceipt={scanReceipt} />
         <HowItWorks onClick={() => openGuide("lista")} />
       </Page>

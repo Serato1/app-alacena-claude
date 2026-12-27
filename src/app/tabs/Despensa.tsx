@@ -169,6 +169,15 @@ function Alacena({ data, actions }: Props) {
                       {p.qty <= 0 ? "Sin stock" : `${p.qty} ${p.unit}`}
                       {p.addedBy ? ` · ${p.addedBy}` : ""}
                     </div>
+                    {p.qty <= 0 && (
+                      findByName(data.shopping, p.name) ? (
+                        <span style={{ display: "inline-block", marginTop: 4, fontSize: 12, fontWeight: 700, color: C.green }}>✓ Ya está en la lista</span>
+                      ) : (
+                        <button className="ala-chip ala-press" onClick={() => void actions.addShopping(p.name, 1, p.unit === "g" || p.unit === "ml" ? "unid" : p.unit, 0, guessCategory(p.name).shopping)} style={{ marginTop: 6, padding: "4px 10px", fontSize: 12.5, fontWeight: 800 }}>
+                          🛒 Agregar a la lista
+                        </button>
+                      )
+                    )}
                     {exp && (
                       <span
                         style={{ display: "inline-block", marginTop: 4, fontSize: 11.5, fontWeight: 700, color: expColor, background: expBg, borderRadius: 8, padding: exp.level === "ok" ? 0 : "2px 7px" }}
@@ -183,9 +192,10 @@ function Alacena({ data, actions }: Props) {
                     aria-label={`Fecha de vencimiento de ${p.name}`}
                     title="Fecha de vencimiento"
                     onClick={() => setDateFor(dateFor === p.id ? null : p.id)}
-                    style={{ width: 34, height: 34, borderRadius: 10, border: `1px solid ${C.border}`, background: C.inputBg, cursor: "pointer", fontSize: 15, flexShrink: 0 }}
+                    style={{ width: 38, height: 38, borderRadius: 10, border: `1px solid ${C.border}`, background: C.inputBg, cursor: "pointer", fontSize: 14, flexShrink: 0, padding: 0, lineHeight: 1.1 }}
                   >
-                    📅
+                    <span aria-hidden>📅</span>
+                    <span style={{ display: "block", fontSize: 8.5, lineHeight: 1, color: C.textMuted, marginTop: 1 }}>vence</span>
                   </button>
                   <SmallButton onClick={() => void actions.changePantryQty(p, -1)} label="–" aria={`Quitar 1 a ${p.name}`} />
                   <SmallButton onClick={() => void actions.changePantryQty(p, 1)} label="+" aria={`Agregar 1 a ${p.name}`} />

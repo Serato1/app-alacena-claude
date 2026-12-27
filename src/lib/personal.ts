@@ -14,7 +14,7 @@ export type PersonalGoal = { id: string; name: string; emoji: string; target: nu
 export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
 export type AccountKind = "debito" | "credito" | "digital" | "efectivo";
 export type AccountPurpose = "personal" | "casa" | "fijos" | "ahorro" | "entretenimiento" | "mascotas" | "otro";
-export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null; /** Cuándo se anotó el saldo (para el efectivo: lo gastado después se resta solo). */ balanceAt?: number | null };
+export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null; /** Cuándo se anotó el saldo (para el efectivo: lo gastado después se resta solo). */ balanceAt?: number | null; /** Tarjeta de crédito: cupo total. */ creditLimit?: number | null };
 export type IngestStatus = { connected: boolean; lastUsedAt: number | null; /** Última vez que el programa de Gmail revisó (aunque no hubiera correos nuevos). */ lastSeenAt?: number | null; uses: number; readPdfs?: boolean; consentedAt?: number | null };
 /** Lo que el usuario le enseñó a Kasa: "con X, siempre haz Y". */
 export type MoveRule = { whoKey: string; label: string | null; action: "gasto" | "ingreso" | "no_cuenta"; bucket: string | null };
@@ -170,6 +170,21 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedAmount, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, shown, casaSpent };
 }
 
+/** Tarjeta de crédito: deuda anotada + compras detectadas después − pagos a la tarjeta. Sin deuda anotada, cuenta desde el 1 del mes. */
+export function creditUsage(a: PersonalAccount, moves: PersonalMove[]): { used: number; limit: number | null; available: number | null } {
+  const now = new Date();
+  const since = a.balance != null && a.balanceAt ? a.balanceAt : new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  let used = a.balance ?? 0;
+  for (const m of moves) {
+    if (m.accountId !== a.id || m.at < since || m.ignored) continue;
+    if (m.kind === "gasto") used += m.amount;
+    else if (m.kind === "ingreso") used -= m.amount; // pago de la tarjeta o devolución
+  }
+  used = Math.max(0, Math.round(used));
+  const limit = a.creditLimit ?? null;
+  return { used, limit, available: limit != null ? limit - used : null };
+}
+
 /** Efectivo que tienes ahora: lo último que anotaste + lo que entró − lo que gastaste en efectivo desde entonces. */
 export function cashNow(d: PersonalData): { account: PersonalAccount | null; amount: number | null; spentSince: number } {
   const account = (d.accounts ?? []).find((a) => a.kind === "efectivo") ?? null;
@@ -297,6 +312,7 @@ export function usePersonal(userId: string) {
         balance: numOrNull(x.balance),
         balanceAt: x.balance_at ? new Date(String(x.balance_at)).getTime() : null,
         monthly: numOrNull(x.monthly),
+        creditLimit: numOrNull(x.credit_limit),
       })),
       ingest: ingestOf("gmail"),
       phone: ingestOf("celular"),
@@ -366,7 +382,7 @@ export function usePersonal(userId: string) {
     saveAccount: async (a: Omit<PersonalAccount, "id"> & { id?: string }) => {
       const prevBal = a.id ? (data.accounts ?? []).find((x) => x.id === a.id)?.balance : undefined;
       const balanceAt = a.balance != null && (prevBal === undefined || prevBal !== a.balance) ? new Date().toISOString() : undefined;
-      const row = { name: a.name.slice(0, 40), bank: a.bank?.slice(0, 40) || null, last4: a.last4 && /^\d{4}$/.test(a.last4) ? a.last4 : null, kind: a.kind, purpose: a.purpose, balance: a.balance, monthly: a.monthly, ...(balanceAt ? { balance_at: balanceAt } : {}) };
+      const row = { name: a.name.slice(0, 40), bank: a.bank?.slice(0, 40) || null, last4: a.last4 && /^\d{4}$/.test(a.last4) ? a.last4 : null, kind: a.kind, purpose: a.purpose, balance: a.balance, monthly: a.monthly, credit_limit: a.kind === "credito" ? a.creditLimit ?? null : null, ...(balanceAt ? { balance_at: balanceAt } : {}) };
       if (a.id) {
         patch((d) => ({ ...d, accounts: (d.accounts ?? []).map((x) => (x.id === a.id ? { ...x, ...row } : x)) }));
         await run(() => supabase.from("personal_accounts").update(row).eq("id", a.id!));

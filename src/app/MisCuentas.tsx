@@ -2,18 +2,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { C, money } from "../lib/alacena";
 import { authHeaders } from "../lib/api";
-import { DEFAULT_BUCKETS, KINDS, PURPOSES, cashNow, type AccountKind, type AccountPurpose, type MoveKind, type PersonalAccount, type PersonalActions, type PersonalData, type MonthSummary } from "../lib/personal";
+import { DEFAULT_BUCKETS, KINDS, PURPOSES, cashNow, creditUsage, type AccountKind, type AccountPurpose, type MoveKind, type PersonalAccount, type PersonalActions, type PersonalData, type MonthSummary } from "../lib/personal";
 import { AmountInput, Chip, Sheet, parseAmount } from "./MiPlata";
 
 const purposeOf = (p: AccountPurpose) => PURPOSES.find((x) => x.key === p) ?? PURPOSES[0];
 export const accountLabel = (a: PersonalAccount) => `${purposeOf(a.purpose).emoji} ${a.name}${a.last4 ? ` •${a.last4}` : ""}`;
 
 // ------------------------------------------------------------ Cuenta / tarjeta
-function AccountSheet({ account, actions, onClose }: { account?: PersonalAccount; actions: PersonalActions; onClose: () => void }) {
+function AccountSheet({ account, actions, onClose, defaultKind }: { account?: PersonalAccount; actions: PersonalActions; onClose: () => void; defaultKind?: AccountKind }) {
   const [name, setName] = useState(account?.name ?? "");
   const [bank, setBank] = useState(account?.bank ?? "");
   const [last4, setLast4] = useState(account?.last4 ?? "");
-  const [kind, setKind] = useState<AccountKind>(account?.kind ?? "debito");
+  const [kind, setKind] = useState<AccountKind>(account?.kind ?? defaultKind ?? "debito");
+  const [limit, setLimit] = useState(account?.creditLimit != null ? String(account.creditLimit) : "");
   const [purpose, setPurpose] = useState<AccountPurpose>(account?.purpose ?? "personal");
   const [balance, setBalance] = useState(account?.balance != null ? String(account.balance) : "");
   const [monthly, setMonthly] = useState(account?.monthly != null ? String(account.monthly) : "");
@@ -32,7 +33,8 @@ function AccountSheet({ account, actions, onClose }: { account?: PersonalAccount
             kind,
             purpose,
             balance: balance.trim() ? parseAmount(balance) * (balance.trim().startsWith("-") ? -1 : 1) : null,
-            monthly: monthly.trim() ? parseAmount(monthly) : null,
+            monthly: kind === "credito" ? null : monthly.trim() ? parseAmount(monthly) : null,
+            creditLimit: kind === "credito" && limit.trim() ? parseAmount(limit) : null,
           });
           onClose();
         }}
@@ -60,16 +62,34 @@ function AccountSheet({ account, actions, onClose }: { account?: PersonalAccount
             </Chip>
           ))}
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <label style={{ flex: 1 }}>
-            <span style={fieldLabel}>{kind === "credito" ? "Deuda actual" : "Saldo actual"} (opcional)</span>
-            <AmountInput value={balance} onChange={setBalance} placeholder="$" />
-          </label>
-          <label style={{ flex: 1 }}>
-            <span style={fieldLabel}>Le pones al mes (opcional)</span>
-            <AmountInput value={monthly} onChange={setMonthly} placeholder="$" />
-          </label>
-        </div>
+        {kind === "credito" ? (
+          <>
+            <div style={{ display: "flex", gap: 8 }}>
+              <label style={{ flex: 1 }}>
+                <span style={fieldLabel}>Cupo total</span>
+                <AmountInput value={limit} onChange={setLimit} placeholder="Ej: $500.000" />
+              </label>
+              <label style={{ flex: 1 }}>
+                <span style={fieldLabel}>Lo que debes hoy</span>
+                <AmountInput value={balance} onChange={setBalance} placeholder="$0" />
+              </label>
+            </div>
+            <div style={{ fontSize: 12, color: C.textMuted, marginTop: 6, lineHeight: 1.4 }}>
+              Pon los <b>últimos 4 dígitos</b> de la tarjeta: cada compra que Kasa detecte con ella (correo o notificación) se resta sola del cupo, y lo que pagues a la tarjeta lo libera. Lo ves en la app de tu banco como “cupo utilizado”.
+            </div>
+          </>
+        ) : (
+          <div style={{ display: "flex", gap: 8 }}>
+            <label style={{ flex: 1 }}>
+              <span style={fieldLabel}>Saldo actual (opcional)</span>
+              <AmountInput value={balance} onChange={setBalance} placeholder="$" />
+            </label>
+            <label style={{ flex: 1 }}>
+              <span style={fieldLabel}>Le pones al mes (opcional)</span>
+              <AmountInput value={monthly} onChange={setMonthly} placeholder="$" />
+            </label>
+          </div>
+        )}
         <button className="ala-btn-primary ala-press" type="submit" disabled={!name.trim()} style={{ width: "100%", padding: 13, marginTop: 16 }}>
           Guardar
         </button>
@@ -147,7 +167,7 @@ function CashCard({ data, actions }: { data: PersonalData; actions: PersonalActi
 }
 
 export function CuentasSection({ data, actions, s }: { data: PersonalData; actions: PersonalActions; s: MonthSummary }) {
-  const [editing, setEditing] = useState<PersonalAccount | "new" | null>(null);
+  const [editing, setEditing] = useState<PersonalAccount | "new" | "credito" | null>(null);
   const accounts = (data.accounts ?? []).filter((a) => a.kind !== "efectivo");
   const spentBy = useMemo(() => {
     const m = new Map<string, number>();
@@ -185,19 +205,32 @@ export function CuentasSection({ data, actions, s }: { data: PersonalData; actio
                 {spent ? ` · gastado ${money(spent)}` : ""}
               </span>
             </span>
-            {a.balance != null && (
-              <span style={{ fontWeight: 800, whiteSpace: "nowrap", color: a.kind === "credito" && a.balance > 0 ? C.red : C.text }}>
-                {a.kind === "credito" && a.balance > 0 ? `−${money(a.balance)}` : money(a.balance)}
-              </span>
+            {a.kind === "credito" ? (
+              (() => {
+                const u = creditUsage(a, data.moves);
+                return (
+                  <span style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <span style={{ display: "block", fontWeight: 800, color: u.available != null && u.available < 0 ? C.red : C.text }}>{u.available != null ? money(u.available) : `−${money(u.used)}`}</span>
+                    <span style={{ display: "block", fontSize: 11, color: C.textMuted }}>{u.available != null ? "disponible" : "usado"}</span>
+                  </span>
+                );
+              })()
+            ) : (
+              a.balance != null && <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>{money(a.balance)}</span>
             )}
           </button>
         );
       })}
-      <button className="ala-link" onClick={() => setEditing("new")} style={{ marginTop: 8, fontSize: 13.5 }}>
-        + Agregar cuenta o tarjeta
-      </button>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+        <button className="ala-chip ala-press" onClick={() => setEditing("credito")} style={{ padding: "7px 12px", fontWeight: 700 }}>
+          💳 + Tarjeta de crédito
+        </button>
+        <button className="ala-chip ala-press" onClick={() => setEditing("new")} style={{ padding: "7px 12px", fontWeight: 700 }}>
+          🏦 + Cuenta o débito
+        </button>
+      </div>
       {s.casaSpent > 0 && <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>🏠 Este mes pagaste {money(s.casaSpent)} con cuentas de la casa (no se descuenta de tu plata).</div>}
-      {editing && <AccountSheet account={editing === "new" ? undefined : editing} actions={actions} onClose={() => setEditing(null)} />}
+      {editing && <AccountSheet account={typeof editing === "string" ? undefined : editing} defaultKind={editing === "credito" ? "credito" : undefined} actions={actions} onClose={() => setEditing(null)} />}
     </div>
     </>
   );

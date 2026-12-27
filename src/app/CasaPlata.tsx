@@ -212,7 +212,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                   <button onClick={() => setSheet({ pay: b })} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: 0, textAlign: "left", color: C.text, cursor: "pointer" }}>
                     <div style={{ fontWeight: 700, fontSize: 14.5 }}>{b.name}</div>
                     <div style={{ fontSize: 12, color: C.textMuted }}>
-                      {[`${money(b.spent)} de ${money(b.amount)}`, b.over > 0 ? null : `quedan ${money(b.amount - b.spent)}`, b.auto > 0 ? `${money(b.auto)} de compras registradas` : null, b.account].filter(Boolean).join(" · ")}
+                      {[`Gastado ${money(b.spent)} de ${money(b.amount)}`, b.account].filter(Boolean).join(" · ")}
                     </div>
                     <div style={{ height: 7, background: C.segBg, borderRadius: 4, marginTop: 5, overflow: "hidden" }}>
                       <div className="ala-bar" style={{ width: `${Math.max(p, b.spent > 0 ? 2 : 0)}%`, height: "100%", background: b.over > 0 ? C.red : p >= 80 ? C.gold : C.clay, borderRadius: "0 4px 4px 0" }} />
@@ -220,7 +220,8 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
                     {b.over > 0 && <div style={{ fontSize: 11.5, color: C.red, fontWeight: 700, marginTop: 3 }}>Se pasó por {money(b.over)}</div>}
                   </button>
                   <div style={{ display: "grid", justifyItems: "end", gap: 4 }}>
-                    <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>{money(b.amount)}</span>
+                    <span style={{ fontWeight: 800, whiteSpace: "nowrap", color: b.over > 0 ? C.red : C.text }}>{b.over > 0 ? `−${money(b.over)}` : money(b.amount - b.spent)}</span>
+                    <span style={{ fontSize: 11, color: C.textMuted, marginTop: -4 }}>{b.over > 0 ? "pasado" : "queda"}</span>
                     {b.custom && <span style={{ fontSize: 11, color: C.gold, fontWeight: 700, whiteSpace: "nowrap" }}>habitual {money(b.usual)}</span>}
                     {isCurrent && (
                       <button className="ala-chip" onClick={() => setSheet({ pay: b })} style={{ padding: "3px 9px", fontSize: 12 }}>
