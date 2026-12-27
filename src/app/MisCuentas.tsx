@@ -222,7 +222,7 @@ const ago = (t: number) => {
 export function ingestHealth(ing: PersonalData["ingest"]): { state: "off" | "never" | "stale" | "ok"; text: string } {
   if (!ing?.connected) return { state: "off", text: "Gastos automáticos" };
   const seen = Math.max(ing.lastSeenAt ?? 0, ing.lastUsedAt ?? 0);
-  if (!seen) return { state: "never", text: "⚠️ Falta un paso" };
+  if (!seen) return { state: "never", text: ing.consentedAt && Date.now() - ing.consentedAt < 20 * 60_000 ? "⏳ Conectando…" : "⚠️ Falta un paso" };
   if (Date.now() - seen > 3 * 3600_000) return { state: "stale", text: `⚠️ Sin revisar ${ago(seen)}` };
   return { state: "ok", text: `✓ Revisado ${ago(seen)}` };
 }
@@ -312,10 +312,10 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
           <div style={{ fontSize: 44 }}>{ingestHealth(ing).state === "ok" ? "✅" : "⏳"}</div>
           <div style={{ fontWeight: 800, fontSize: 17, margin: "6px 0" }}>{ingestHealth(ing).state === "ok" ? "¡Conectado!" : "Termina en la pestaña de Google"}</div>
           <div style={{ fontSize: 13.5, color: C.textMuted, lineHeight: 1.45, marginBottom: 14 }}>
-            {ingestHealth(ing).state === "ok" ? "Ya está trayendo tus movimientos del último mes. Aparecen en Plata → Mía para que confirmes qué es cada uno." : "Elige tu cuenta de Gmail y toca Permitir. Cuando veas “¡Conectado!”, vuelve aquí."}
+            {ingestHealth(ing).state === "ok" ? "Ya está trayendo tus movimientos del último mes. Aparecen en Plata → Mía para que confirmes qué es cada uno." : "Elige tu cuenta de Gmail y toca Permitir. Si ya viste “¡Conectado!”, Gmail avisa a Kasa en unos minutos (máximo 10): puedes cerrar esto, en “Correo del banco” verás cuando quede listo."}
           </div>
-          <button className="ala-btn-primary" onClick={() => (ingestHealth(ing).state === "ok" ? onClose() : void actions.reload?.())} style={{ width: "100%", padding: 12 }}>
-            {ingestHealth(ing).state === "ok" ? "Listo" : "Ya lo hice"}
+          <button className="ala-btn-primary" onClick={onClose} style={{ width: "100%", padding: 12 }}>
+            {ingestHealth(ing).state === "ok" ? "Listo" : "Cerrar, ya di permiso"}
           </button>
         </div>
       ) : key ? (
