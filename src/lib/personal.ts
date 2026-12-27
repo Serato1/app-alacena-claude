@@ -15,7 +15,7 @@ export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
 export type AccountKind = "debito" | "credito" | "digital" | "efectivo";
 export type AccountPurpose = "personal" | "casa" | "ahorro" | "entretenimiento" | "mascotas" | "otro";
 export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null };
-export type IngestStatus = { connected: boolean; lastUsedAt: number | null; uses: number; readPdfs?: boolean; consentedAt?: number | null };
+export type IngestStatus = { connected: boolean; lastUsedAt: number | null; /** Última vez que el programa de Gmail revisó (aunque no hubiera correos nuevos). */ lastSeenAt?: number | null; uses: number; readPdfs?: boolean; consentedAt?: number | null };
 export const PURPOSES: Array<{ key: AccountPurpose; label: string; emoji: string }> = [
   { key: "personal", label: "Personal", emoji: "👤" },
   { key: "casa", label: "Gastos de la casa", emoji: "🏠" },
@@ -207,7 +207,7 @@ export function usePersonal(userId: string) {
       supabase.from("personal_moves").select("*").eq("user_id", userId).in("kind", ["ahorro", "retiro"]).lt("at", since.toISOString()).limit(2000),
       supabase.from("personal_months").select("*").eq("user_id", userId).gte("month", monthKey(since.getTime())),
       supabase.from("personal_accounts").select("*").eq("user_id", userId).order("created_at"),
-      supabase.from("personal_ingest_keys").select("last_used_at,uses,read_pdfs,consented_at").eq("user_id", userId).maybeSingle(),
+      supabase.from("personal_ingest_keys").select("last_used_at,last_seen_at,uses,read_pdfs,consented_at").eq("user_id", userId).maybeSingle(),
       supabase.from("personal_fixed_months").select("fixed_id,month,amount").eq("user_id", userId).gte("month", monthKey(since.getTime())),
     ]);
     const err = b.error ?? f.error ?? g.error ?? m.error;
@@ -258,6 +258,7 @@ export function usePersonal(userId: string) {
         ? {
             connected: true,
             lastUsedAt: ik.data.last_used_at ? new Date(String(ik.data.last_used_at)).getTime() : null,
+            lastSeenAt: ik.data.last_seen_at ? new Date(String(ik.data.last_seen_at)).getTime() : null,
             uses: num(ik.data.uses),
             readPdfs: !!ik.data.read_pdfs,
             consentedAt: ik.data.consented_at ? new Date(String(ik.data.consented_at)).getTime() : null,

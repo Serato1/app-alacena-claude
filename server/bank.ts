@@ -21,6 +21,8 @@ export type BankItem = {
   merchant: string;
   last4: string;
   bank: string;
+  /** credito | debito | digital, si el aviso lo deja claro. */
+  account_kind?: string;
   date: string;
   bucket: string;
 };
@@ -45,12 +47,13 @@ const ITEM_SCHEMA = {
     counterpart: { type: "string", description: "En transferencias: nombre de quien te transfirió o a quien transferiste (ej: 'Samira López'). Si no, vacío." },
     amount: { type: "number", description: "Monto en la moneda local, sin signo (ej: 12990). 0 si no hay." },
     merchant: { type: "string", description: "Comercio o contraparte, corto y legible (ej: 'Uber', 'Líder Express', 'Netflix'). Vacío si no hay." },
-    last4: { type: "string", description: "Últimos 4 dígitos de la tarjeta o cuenta si aparecen; si no, vacío." },
-    bank: { type: "string", description: "Banco o billetera (ej: Santander, Banco de Chile, Banco Falabella, Mercado Pago, Global66). Vacío si no se sabe." },
+    last4: { type: "string", description: "Últimos 4 dígitos de la tarjeta o cuenta DEL USUARIO (no la del otro lado de una transferencia) si aparecen, ej. '****1234' → '1234' o 'Nº de cuenta 0-000-89-22138-2' → '1382'; si no, vacío." },
+    bank: { type: "string", description: "Banco o billetera DEL USUARIO por donde se movió el dinero (en una transferencia recibida, el banco donde llegó; en una enviada, el banco de donde salió). Nombre corto y estable: Santander, Banco de Chile, Banco Falabella, BancoEstado, BCI, Scotiabank, Itaú, Tenpo, MACH, Mercado Pago, Global66. Vacío si no se sabe." },
+    account_kind: { type: "string", description: "Tipo del medio con que se movió el dinero DEL USUARIO: credito = tarjeta de crédito; debito = tarjeta de débito, cuenta corriente, cuenta vista o CuentaRUT; digital = billetera o prepago (Tenpo, MACH, Mercado Pago, Global66). Vacío si no se sabe." },
     date: { type: "string", description: "Fecha y hora del movimiento en ISO 8601 (YYYY-MM-DD o YYYY-MM-DDTHH:MM). Vacío si no aparece." },
     bucket: { type: "string", description: "Categoría del gasto, una de la lista dada. Para ingresos, vacío." },
   },
-  required: ["ref", "type", "amount", "merchant", "last4", "bank", "date", "bucket", "counterpart"],
+  required: ["ref", "type", "amount", "merchant", "last4", "bank", "date", "bucket", "counterpart", "account_kind"],
 };
 const LIST_SCHEMA = { type: "object", properties: { items: { type: "array", items: ITEM_SCHEMA } }, required: ["items"] };
 
@@ -60,6 +63,7 @@ const RULES = (buckets: string[], accounts: Array<{ name: string; bank?: string 
     accounts.length ? `Cuentas del usuario: ${accounts.map((a) => `${a.name}${a.bank ? ` (${a.bank}${a.last4 ? ` •${a.last4}` : ""})` : ""}`).join("; ")}.` : "",
     "Los montos chilenos usan punto de miles ($12.990 = 12990). Nunca inventes montos: si no está claro, type=otro.",
     "Distingue bien la DIRECCIÓN de las transferencias: si el dinero llegó al usuario es transferencia_recibida (ingreso, no gasto); si salió hacia otra persona es transferencia_enviada; si va entre sus propias cuentas es transferencia_propia.",
+    "El usuario es el titular a quien va dirigido el correo (el nombre del saludo 'Estimado(a) …'). Si el que transfiere y el que recibe tienen su mismo nombre o RUT (aunque esté escrito más corto), es transferencia_propia, NUNCA transferencia_recibida (ej: recargar tu propia tarjeta o billetera, pasar plata a tu otra cuenta). Si el correo dice que el propio usuario instruyó o efectuó la transferencia hacia otra persona o empresa, es transferencia_enviada aunque el asunto diga 'recibida'.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -92,6 +96,13 @@ export async function readBankEmails(emails: BankEmail[], buckets: string[], acc
   }
 }
 
+const SENDER_BANK: Array<[RegExp, string]> = [
+  [/santander/i, "Santander"], [/bancochile|bancoedwards/i, "Banco de Chile"], [/bancoestado/i, "BancoEstado"], [/falabella/i, "Banco Falabella"],
+  [/bci|bcinova/i, "BCI"], [/scotiabank/i, "Scotiabank"], [/itau/i, "Itaú"], [/ripley/i, "Banco Ripley"], [/security/i, "Banco Security"], [/bice/i, "BICE"],
+  [/tenpo/i, "Tenpo"], [/machbank/i, "MACH"], [/mercadopago/i, "Mercado Pago"], [/global66/i, "Global66"], [/coopeuch/i, "Coopeuch"],
+];
+export const bankFromSender = (from: string) => SENDER_BANK.find(([re]) => re.test(from.split("@")[1] ?? from))?.[1] ?? "";
+
 function regexParse(e: BankEmail): BankItem {
   const t = `${e.subject}\n${e.body}`.replace(/\s+/g, " ");
   const amount = Number((t.match(/\$\s?([\d.]{3,})(?:,\d{1,2})?/)?.[1] ?? "").replace(/\./g, "")) || 0;
@@ -104,7 +115,7 @@ function regexParse(e: BankEmail): BankItem {
     amount,
     merchant: (t.match(/ en ([A-Z0-9][\w*.&' -]{2,40}?)(?: el | con |\.|,| - )/)?.[1] ?? "").trim(),
     last4: t.match(/(?:\*{2,}|terminada en|termino|xxxx)\s?(\d{4})/i)?.[1] ?? "",
-    bank: "",
+    bank: bankFromSender(e.from),
     date: e.date,
     bucket: "Otros",
     counterpart: "",

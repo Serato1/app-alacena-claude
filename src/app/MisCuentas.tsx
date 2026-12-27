@@ -154,6 +154,19 @@ const BANK_SENDERS = [
   "chek.cl", "fpay.cl", "copec.cl", "khipu.com", "webpay.cl", "transbank.cl",
 ];
 
+const ago = (t: number) => {
+  const m = Math.max(1, Math.round((Date.now() - t) / 60000));
+  return m < 60 ? `hace ${m} min` : m < 48 * 60 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`;
+};
+/** ¿El programa de Gmail está corriendo? Revisa cada 10 minutos y avisa aunque no haya correos nuevos. */
+export function ingestHealth(ing: PersonalData["ingest"]): { state: "off" | "never" | "stale" | "ok"; text: string } {
+  if (!ing?.connected) return { state: "off", text: "Gastos automáticos" };
+  const seen = Math.max(ing.lastSeenAt ?? 0, ing.lastUsedAt ?? 0);
+  if (!seen) return { state: "never", text: "⚠️ Falta un paso" };
+  if (Date.now() - seen > 3 * 3600_000) return { state: "stale", text: `⚠️ Sin revisar ${ago(seen)}` };
+  return { state: "ok", text: `✓ Revisado ${ago(seen)}` };
+}
+
 export function appsScript(key: string, readPdfs: boolean): string {
   const url = `${window.location.origin}/api/movimientos-correo`;
   return `// Kasa · Mi plata: envía a tu app los avisos de compra, comprobantes de transferencia${readPdfs ? " y cartolas" : ""} de tu banco.
@@ -169,17 +182,26 @@ const BUSQUEDA = "(from:(${BANK_SENDERS.join(" OR ")}) OR subject:(\\"comprobant
 function configurar() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger("enviarMovimientos").timeBased().everyMinutes(10).create();
-  enviarMovimientos();
+  revisar(30); // la primera vez trae el último mes
 }
 
-function enviarMovimientos() {
+function enviarMovimientos() { revisar(3); }
+
+function enviar(lote) {
+  var r = UrlFetchApp.fetch(KASA_URL, { method: "post", contentType: "application/json", headers: { "x-kasa-key": KASA_KEY }, payload: JSON.stringify(lote), muteHttpExceptions: true });
+  console.log("Kasa: " + r.getResponseCode() + " " + r.getContentText());
+  if (r.getResponseCode() === 401) { ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); }); } // desactivado en Kasa
+  return r.getResponseCode() === 200;
+}
+
+function revisar(dias) {
   var etiqueta = GmailApp.getUserLabelByName("Kasa") || GmailApp.createLabel("Kasa");
-  var hilos = GmailApp.search(BUSQUEDA + " newer_than:3d -label:Kasa", 0, 30);
-  if (!hilos.length) return;
+  var hilos = GmailApp.search(BUSQUEDA + " newer_than:" + dias + "d -label:Kasa", 0, dias > 3 ? 60 : 30);
+  if (!hilos.length) { enviar({ emails: [] }); return; } // avisa a Kasa que el programa está funcionando
   var correos = [], pdfs = [];
   hilos.forEach(function (h) {
     h.getMessages().forEach(function (m) {
-      if (Date.now() - m.getDate().getTime() > 3 * 864e5) return;
+      if (Date.now() - m.getDate().getTime() > dias * 864e5) return;
       correos.push({ id: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), body: m.getPlainBody().slice(0, 3500) });
       if (!LEER_PDF) return;
       m.getAttachments({ includeInlineImages: false }).forEach(function (a, i) {
@@ -193,11 +215,10 @@ function enviarMovimientos() {
   var lotes = [];
   for (var i = 0; i < correos.length; i += 10) lotes.push({ emails: correos.slice(i, i + 10) });
   pdfs.forEach(function (p) { lotes.push({ emails: [], pdfs: [p] }); });
+  if (!lotes.length) lotes.push({ emails: [] });
   for (var j = 0; j < lotes.length; j++) {
-    var r = UrlFetchApp.fetch(KASA_URL, { method: "post", contentType: "application/json", headers: { "x-kasa-key": KASA_KEY }, payload: JSON.stringify(lotes[j]), muteHttpExceptions: true });
-    console.log("Kasa: " + r.getContentText());
-    if (r.getResponseCode() === 401) { ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); }); return; } // desactivado en Kasa
-    if (r.getResponseCode() !== 200) return;
+    if (!enviar(lotes[j])) return;
+    if (j < lotes.length - 1) Utilities.sleep(1500);
   }
   hilos.forEach(function (h) { h.addLabel(etiqueta); });
 }
@@ -259,10 +280,18 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
         </>
       ) : !setup && ing?.connected ? (
         <>
+          {ingestHealth(ing).state === "never" || ingestHealth(ing).state === "stale" ? (
+            <div style={{ fontSize: 13.5, background: C.goldSoft, borderRadius: 12, padding: "10px 12px", marginBottom: 12, lineHeight: 1.45 }}>
+              <b>{ingestHealth(ing).state === "never" ? "⚠️ El programa todavía no corre en tu Gmail" : `⚠️ Tu Gmail no avisa a Kasa ${ago(Math.max(ing.lastSeenAt ?? 0, ing.lastUsedAt ?? 0))}`}</b>
+              <br />
+              Por eso aún no aparecen tus movimientos. Toca <b>“Cambiar opciones o reinstalar”</b>, copia el programa nuevo, pégalo en script.google.com y ejecuta <b>configurar</b> (paso 3). Apenas corra, aquí dirá “Revisado hace 1 min” y se traerá el último mes.
+            </div>
+          ) : null}
           <div style={{ fontSize: 13.5, background: C.greenSoft, borderRadius: 12, padding: "10px 12px", marginBottom: 12, lineHeight: 1.45 }}>
             ✓ <b>Activado</b>
             {ing.consentedAt ? ` el ${new Date(ing.consentedAt).toLocaleDateString("es-CL", { day: "numeric", month: "long" })}` : ""}
-            {ing.lastUsedAt ? ` · último envío ${new Date(ing.lastUsedAt).toLocaleString("es-CL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : " · esperando el primer correo"}
+            {ingestHealth(ing).state === "ok" ? ` · ${ingestHealth(ing).text.replace("✓ ", "").toLowerCase()}` : ""}
+            {ing.lastUsedAt ? ` · último movimiento recibido ${new Date(ing.lastUsedAt).toLocaleString("es-CL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
             <br />
             Lee: avisos de compra y transferencias{ing.readPdfs ? ", cartolas y comprobantes PDF" : ""}.
           </div>
@@ -521,8 +550,9 @@ export function AutoSection({ data, actions }: { data: PersonalData; actions: Pe
       <button className="ala-press" style={tile} onClick={() => setOpen("correo")}>
         <span style={{ fontSize: 20 }}>📧</span>
         <span style={{ fontWeight: 800, fontSize: 13.5 }}>Correo del banco</span>
-        <span style={{ fontSize: 11.5, color: ing?.connected ? C.green : C.textMuted, fontWeight: 700 }}>
-          {ing?.connected ? (ing.lastUsedAt ? `✓ Activo${fromEmail ? ` · ${fromEmail} esta semana` : ""}` : "✓ Esperando correos") : "Gastos automáticos"}
+        <span style={{ fontSize: 11.5, color: ingestHealth(ing).state === "ok" ? C.green : ingestHealth(ing).state === "off" ? C.textMuted : C.red, fontWeight: 700 }}>
+          {ingestHealth(ing).text}
+          {ingestHealth(ing).state === "ok" && fromEmail ? ` · ${fromEmail} esta semana` : ""}
         </span>
       </button>
       <button className="ala-press" style={tile} onClick={() => setOpen("cartola")}>

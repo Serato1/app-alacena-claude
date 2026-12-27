@@ -255,9 +255,11 @@ const TOPICS: Topic[] = [
             "Toca “Correo del banco”, lee qué se lee y qué se guarda, y marca “Autorizo”.",
             "Si quieres, marca también leer cartolas y comprobantes PDF adjuntos.",
             "Copia el programa que te da Kasa, pégalo en script.google.com con tu cuenta de Gmail y ejecuta “configurar” (los pasos salen en pantalla).",
-            "Desde ahí, cada compra, transferencia o abono que te avise tu banco aparece solo en Mía con 📧.",
+            "Desde ahí, cada compra, transferencia o abono que te avise tu banco aparece solo en Mía con 📧. La primera vez se trae el último mes.",
           ]}
         />
+        <p>Cada movimiento queda en la tarjeta o cuenta correcta: Kasa la reconoce por el banco y los últimos 4 dígitos. Si es una tarjeta que aún no tienes en 💳 Cuentas, la crea sola (después puedes cambiarle el nombre o el uso).</p>
+        <p>En “Correo del banco” ves si funciona: “✓ Revisado hace X min”. Si dice “⚠️ Falta un paso”, el programa todavía no corre en tu Gmail: reinstálalo y ejecuta “configurar”.</p>
         <Tip>Las transferencias que te hacen quedan como ingreso, no como gasto. Las que van entre tus propias cuentas no se cuentan.</Tip>
         <H>📄 Subir cartola</H>
         <p>Descarga la cartola desde tu banco (PDF, foto o CSV) y súbela. La IA lee los movimientos y tú eliges cuáles guardar. Los repetidos no se duplican. Si el PDF tiene clave, sube una captura de pantalla.</p>

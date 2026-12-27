@@ -1,7 +1,7 @@
 import { json, readJson } from "../server/stores.js";
 import { rateLimited } from "../server/auth.js";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "../server/config.js";
-import { readBankEmails, readBankPdf, toMove, type BankEmail, type BankItem } from "../server/bank.js";
+import { bankFromSender, readBankEmails, readBankPdf, toMove, type BankEmail, type BankItem } from "../server/bank.js";
 
 // POST /api/movimientos-correo   cabecera x-kasa-key: llave personal de "Mi plata"
 // { emails: [{ id, from, subject, date, body }], pdfs?: [{ id, name, data(base64) }] } -> { added, read }
@@ -20,13 +20,29 @@ async function rpc<T>(fn: string, body: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
+const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const words = (t: string) => norm(t).split(/[^a-z]+/).filter((w) => w.length >= 3);
+/** Nombre del titular según el saludo del correo ("Estimado(a): Juan Pérez" o la primera línea). */
+function holderOf(body: string): string {
+  const m = body.match(/estimad[oa](?:\(a\))?\s*:?\s*\*?\s*([A-Za-zÁÉÍÓÚÑáéíóúñ ]{5,70})/i);
+  if (m) return m[1];
+  return body.split("\n").map((l) => l.trim()).find((l) => /^[A-Za-zÁÉÍÓÚÑáéíóúñ ]{5,70}$/.test(l)) ?? "";
+}
+/** ¿La "otra persona" de la transferencia es el mismo titular? (nombre corto o largo, con o sin tildes) */
+function isSelf(counterpart: string, holder: string): boolean {
+  const a = words(counterpart), b = new Set(words(holder));
+  if (a.length < 2 || b.size < 2) return false;
+  const shared = a.filter((w) => b.has(w)).length;
+  return shared === a.length || shared >= 3;
+}
+
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export async function POST(req: Request): Promise<Response> {
   const key = req.headers.get("x-kasa-key") ?? "";
   if (!/^kasa_[0-9a-f]{48}$/.test(key)) return json({ error: "llave inválida" }, 401);
   const fp = key.slice(-12);
-  if (rateLimited(`correo:${fp}`, 12, 600)) return json({ error: "limite" }, 429);
+  if (rateLimited(`correo:${fp}`, 30, 600)) return json({ error: "limite" }, 429);
 
   const body = await readJson<{ emails?: unknown; pdfs?: unknown }>(req, 4_500_000);
   const emails: BankEmail[] = (Array.isArray(body?.emails) ? body!.emails : [])
@@ -39,7 +55,15 @@ export async function POST(req: Request): Promise<Response> {
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({ id: str(p.id, 80), name: str(p.name, 120), data: typeof p.data === "string" && /^[A-Za-z0-9+/=]+$/.test(p.data) && p.data.length < 4_000_000 ? p.data : "" }))
     .filter((p) => p.id && p.data);
-  if (!emails.length && !pdfs.length) return json({ added: 0, read: 0 });
+  if (!emails.length && !pdfs.length) {
+    // Señal de vida del programa de Gmail: la app muestra "revisado hace X min".
+    try {
+      await rpc("personal_ingest_ping", { p_key: key });
+    } catch (e) {
+      if ((e as { status?: number }).status === 400) return json({ error: "llave inválida" }, 401);
+    }
+    return json({ added: 0, read: 0 });
+  }
 
   let ctx: { read_pdfs?: boolean; buckets: string[]; accounts: Array<{ name: string; bank: string | null; last4: string | null }>; known: string[] };
   try {
@@ -66,6 +90,7 @@ export async function POST(req: Request): Promise<Response> {
       bucket: mv.kind === "gasto" ? (mv.transfer ? "Otros" : it.bucket) : "",
       last4: /^\d{4}$/.test(it.last4) ? it.last4 : "",
       bank: it.bank.slice(0, 40),
+      account_kind: ["credito", "debito", "digital"].includes(it.account_kind ?? "") ? it.account_kind : "",
       at: new Date(when).toISOString(),
     };
   };
@@ -77,7 +102,9 @@ export async function POST(req: Request): Promise<Response> {
     for (const it of items) {
       const e = byId.get(it.ref);
       if (!e) continue;
-      const r = toRow(it, `gmail:${it.ref}`, e.date, "correo");
+      // Transferencia "de/a" uno mismo (recarga de tu billetera, traspaso entre tus cuentas): no cambia tu plata.
+      if ((it.type === "transferencia_recibida" || it.type === "transferencia_enviada") && isSelf(it.counterpart ?? "", holderOf(e.body))) continue;
+      const r = toRow({ ...it, bank: it.bank || bankFromSender(e.from) }, `gmail:${it.ref}`, e.date, "correo");
       if (r) rows.push(r);
     }
   }
@@ -92,7 +119,10 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
   }
-  if (!rows.length) return json({ added: 0, read: emails.length });
+  if (!rows.length) {
+    await rpc("personal_ingest_ping", { p_key: key }).catch(() => null);
+    return json({ added: 0, read: emails.length });
+  }
   try {
     const added = await rpc<number>("personal_ingest", { p_key: key, p_rows: rows.slice(0, 120) });
     return json({ added, read: emails.length });
