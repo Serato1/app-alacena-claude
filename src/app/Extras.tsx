@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { ManualExpenseButton } from "../components/ManualExpense";
 import { ReceiptButton } from "../components/ReceiptButton";
 import type { PickedImage } from "../lib/image";
 import { createPortal } from "react-dom";
@@ -304,6 +305,9 @@ export function Gastos({ data, actions, onScanReceipt, onAssistant }: { data: Al
           <ReceiptButton onPick={onScanReceipt} />
         </div>
       )}
+      <div style={{ marginBottom: 14 }}>
+        <ManualExpenseButton actions={actions} />
+      </div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
         <button className="ala-icon-btn" disabled={offset >= 5} onClick={() => setOffset(offset + 1)} aria-label="Mes anterior">
           ‹

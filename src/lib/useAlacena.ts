@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import {
   EMPTY_DATA,
   daysBetween,
+  money,
   grams,
   pantryCategoryFor,
   pantryUnitFor,
@@ -576,6 +577,16 @@ export function useAlacena(profile: Profile | null, householdId: string) {
     await load();
   };
 
+  /** Compra anotada a mano (feria, almacén, otro súper): solo el monto. Se resta del presupuesto del supermercado. */
+  const addExpense = async (total: number, where: string, note: string) => {
+    const amount = Math.round(total);
+    if (!(amount > 0)) return;
+    const name = (note.trim() || `Compra en ${where.trim() || "otro lugar"}`).slice(0, 80);
+    await supabase.from("purchases").insert({ household_id: hh, name, qty: 1, unit: "unid", price: amount, total: amount, cat: "Otros", bought_by: who }).throwOnError();
+    await log("buy", `anotó una compra de ${money(amount)}${where.trim() ? ` en ${where.trim()}` : ""}`);
+    await load();
+  };
+
   // ---------- Carnicería ----------
   const addButcher = async (name: string, corte: string, totalGrams: number, gramsPerPortion: number) => {
     await supabase
@@ -763,6 +774,7 @@ export function useAlacena(profile: Profile | null, householdId: string) {
       trackProduct: safe(trackProduct),
       saveInterests: safe(saveInterests),
       buyDirect: safe(buyDirect),
+      addExpense: safe(addExpense),
       addMemory: safe(addMemory),
       removeMemory: safe(removeMemory),
       untrackProduct: safe(untrackProduct),

@@ -32,6 +32,7 @@ import { CameraCapture } from "../../components/CameraCapture";
 import { QuickAdd } from "../../components/QuickAdd";
 import { SuperMode } from "../Extras";
 import { ReceiptButton } from "../../components/ReceiptButton";
+import { ManualExpenseButton } from "../../components/ManualExpense";
 import type { PickedImage } from "../../lib/image";
 import { activeCountry } from "../../lib/country";
 import { FollowButton, trackFromQuote } from "../Seguimiento";
@@ -248,6 +249,10 @@ export function Lista({ data, actions, onScanReceipt }: Props & { onScanReceipt?
           {onScanReceipt && <ReceiptButton onPick={onScanReceipt} compact />}
         </div>
       )}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 12px" }}>
+        <span style={{ flex: 1, fontSize: 12.5, color: C.textMuted, lineHeight: 1.35 }}>¿Compraste en la feria u otro lado?</span>
+        <ManualExpenseButton actions={actions} compact />
+      </div>
       {superMode && (
         <SuperMode
           data={data}
