@@ -1,5 +1,5 @@
 // Cuentas y tarjetas de "Mi plata", conexión con el correo del banco y subida de cartolas.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { C, money } from "../lib/alacena";
 import { authHeaders } from "../lib/api";
 import { DEFAULT_BUCKETS, KINDS, PURPOSES, cashNow, type AccountKind, type AccountPurpose, type MoveKind, type PersonalAccount, type PersonalActions, type PersonalData, type MonthSummary } from "../lib/personal";
@@ -163,7 +163,7 @@ export function CuentasSection({ data, actions, s }: { data: PersonalData; actio
         <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted }}>Cuentas y tarjetas</div>
         {totalBalance !== 0 && <span style={{ fontSize: 12.5, color: C.textMuted }}>Saldo {money(totalBalance)}</span>}
       </div>
-      {accounts.length === 0 && <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 6, lineHeight: 1.4 }}>Anota en qué tarjeta tienes cada plata y para qué la usas (personal, casa, ahorro…). Así cada gasto queda con su tarjeta.</div>}
+      {accounts.length === 0 && <div style={{ fontSize: 13, color: C.textMuted, marginBottom: 6, lineHeight: 1.4 }}>Conecta tu correo del banco (abajo) y tus tarjetas aparecen solas con su banco y últimos 4 dígitos. Después solo eliges para qué usas cada una.</div>}
       {accounts.map((a) => {
         const p = purposeOf(a.purpose);
         const spent = spentBy.get(a.id) ?? 0;
@@ -204,6 +204,8 @@ export function CuentasSection({ data, actions, s }: { data: PersonalData; actio
 }
 
 // ------------------------------------------------------------ Correo del banco (Google Apps Script en el Gmail del usuario)
+/** Conector compartido (gmail-webapp/): con él basta un toque y el permiso de Google. Sin él, se instala a mano. */
+const GMAIL_APP = (import.meta.env.VITE_KASA_GMAIL_URL as string | undefined)?.trim() || "";
 // Bancos y billeteras de Chile (avisos de compra, comprobantes de transferencia y cartolas).
 const BANK_SENDERS = [
   "santander.cl", "bancochile.cl", "bancoedwards.cl", "bancoestado.cl", "bancofalabella.cl", "cmrfalabella.com", "bci.cl", "bcinova.cl",
@@ -290,6 +292,14 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
   const [agree, setAgree] = useState(false);
   const [readPdfs, setReadPdfs] = useState(data.ingest?.readPdfs ?? false);
   const [setup, setSetup] = useState(!data.ingest?.connected);
+  const [waiting, setWaiting] = useState(false);
+  const [manual, setManual] = useState(false);
+  // Mientras la persona da permiso en Google, revisa cada 5 s si su Gmail ya avisó.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setInterval(() => void actions.reload?.(), 5000);
+    return () => window.clearInterval(t);
+  }, [waiting, actions]);
   const script = key ? appsScript(key, readPdfs) : "";
   const ing = data.ingest;
   const step = { display: "flex", gap: 10, fontSize: 14, lineHeight: 1.45, marginBottom: 10 } as const;
@@ -297,7 +307,18 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
   const check = { display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, lineHeight: 1.4, cursor: "pointer", marginBottom: 10 } as const;
   return (
     <Sheet title="📧 Movimientos automáticos" onClose={onClose}>
-      {key ? (
+      {waiting ? (
+        <div style={{ textAlign: "center", padding: "10px 0" }}>
+          <div style={{ fontSize: 44 }}>{ingestHealth(ing).state === "ok" ? "✅" : "⏳"}</div>
+          <div style={{ fontWeight: 800, fontSize: 17, margin: "6px 0" }}>{ingestHealth(ing).state === "ok" ? "¡Conectado!" : "Termina en la pestaña de Google"}</div>
+          <div style={{ fontSize: 13.5, color: C.textMuted, lineHeight: 1.45, marginBottom: 14 }}>
+            {ingestHealth(ing).state === "ok" ? "Ya está trayendo tus movimientos del último mes. Aparecen en Plata → Mía para que confirmes qué es cada uno." : "Elige tu cuenta de Gmail y toca Permitir. Cuando veas “¡Conectado!”, vuelve aquí."}
+          </div>
+          <button className="ala-btn-primary" onClick={() => (ingestHealth(ing).state === "ok" ? onClose() : void actions.reload?.())} style={{ width: "100%", padding: 12 }}>
+            {ingestHealth(ing).state === "ok" ? "Listo" : "Ya lo hice"}
+          </button>
+        </div>
+      ) : key ? (
         <>
           <div style={step}>
             <span style={num}>1</span>
@@ -342,7 +363,7 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
             <div style={{ fontSize: 13.5, background: C.goldSoft, borderRadius: 12, padding: "10px 12px", marginBottom: 12, lineHeight: 1.45 }}>
               <b>{ingestHealth(ing).state === "never" ? "⚠️ El programa todavía no corre en tu Gmail" : `⚠️ Tu Gmail no avisa a Kasa ${ago(Math.max(ing.lastSeenAt ?? 0, ing.lastUsedAt ?? 0))}`}</b>
               <br />
-              Por eso aún no aparecen tus movimientos. Toca <b>“Cambiar opciones o reinstalar”</b>, copia el programa nuevo, pégalo en script.google.com y ejecuta <b>configurar</b> (paso 3). Apenas corra, aquí dirá “Revisado hace 1 min” y se traerá el último mes.
+              Por eso aún no aparecen tus movimientos. Toca <b>“Cambiar opciones o reinstalar”</b>{GMAIL_APP ? " y luego “Conectar con Gmail”" : ", copia el programa nuevo, pégalo en script.google.com y ejecuta configurar (paso 3)"}. Apenas corra, aquí dirá “Revisado hace 1 min” y se traerá el último mes.
             </div>
           ) : null}
           <div style={{ fontSize: 13.5, background: C.greenSoft, borderRadius: 12, padding: "10px 12px", marginBottom: 12, lineHeight: 1.45 }}>
@@ -403,15 +424,33 @@ function ConnectEmailSheet({ data, actions, onClose }: { data: PersonalData; act
             className="ala-btn-primary ala-press"
             disabled={busy || !agree}
             onClick={async () => {
+              // Con el conector compartido: abre Google, la persona da permiso y queda funcionando.
+              const w = GMAIL_APP && !manual ? window.open("", "_blank") : null;
               setBusy(true);
               const k = await actions.newIngestKey(readPdfs);
               setBusy(false);
-              if (k) setKey(k);
+              if (!k) { w?.close(); return; }
+              if (GMAIL_APP && !manual) {
+                const url = `${GMAIL_APP}?k=${k}&pdf=${readPdfs ? 1 : 0}`;
+                if (w) w.location.href = url;
+                else window.location.href = url;
+                setWaiting(true);
+              } else setKey(k);
             }}
             style={{ width: "100%", padding: 13 }}
           >
-            Activar
+            {GMAIL_APP && !manual ? "Conectar con Gmail" : "Activar"}
           </button>
+          {GMAIL_APP && !manual && (
+            <div style={{ fontSize: 12.5, color: C.textMuted, lineHeight: 1.45, marginTop: 8 }}>
+              Se abre Google: elige tu cuenta y toca <b>Permitir</b>. Si dice “Google no verificó esta app”, toca <b>Configuración avanzada → Ir a Kasa</b> (es la app de tu hogar). Permiso de <b>solo lectura</b>: no puede enviar ni borrar correos.
+            </div>
+          )}
+          {GMAIL_APP && (
+            <button className="ala-link" onClick={() => setManual(!manual)} style={{ fontSize: 12, marginTop: 10 }}>
+              {manual ? "← Volver a la forma fácil" : "Otra forma: instalar el programa a mano"}
+            </button>
+          )}
           {ing?.connected && <div style={{ fontSize: 12, color: C.textMuted, marginTop: 8 }}>Activarlo de nuevo crea un programa nuevo y desactiva el anterior.</div>}
         </>
       )}
