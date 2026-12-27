@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { C, money } from "../lib/alacena";
 import { authHeaders } from "../lib/api";
-import { DEFAULT_BUCKETS, KINDS, PURPOSES, type AccountKind, type AccountPurpose, type MoveKind, type PersonalAccount, type PersonalActions, type PersonalData, type MonthSummary } from "../lib/personal";
+import { DEFAULT_BUCKETS, KINDS, PURPOSES, cashNow, type AccountKind, type AccountPurpose, type MoveKind, type PersonalAccount, type PersonalActions, type PersonalData, type MonthSummary } from "../lib/personal";
 import { AmountInput, Chip, Sheet, parseAmount } from "./MiPlata";
 
 const purposeOf = (p: AccountPurpose) => PURPOSES.find((x) => x.key === p) ?? PURPOSES[0];
@@ -50,7 +50,8 @@ function AccountSheet({ account, actions, onClose }: { account?: PersonalAccount
             </Chip>
           ))}
         </div>
-        {purpose === "casa" && <div style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>Lo que pagues con esta cuenta no se descuenta de tu plata personal.</div>}
+        {purpose === "casa" && <div style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>Lo que pagues con esta cuenta no se descuenta de tu plata personal. Si un pago calza con una cuenta fija de la casa (arriendo, luz…), Kasa la marca como pagada sola.</div>}
+        {purpose === "fijos" && <div style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>Cada pago que Kasa detecte en esta tarjeta se compara con tus gastos fijos: si el monto calza (teléfono, peluquería…), lo marca como pagado solo.</div>}
         <span style={fieldLabel}>Tipo</span>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {KINDS.map((k) => (
@@ -91,9 +92,63 @@ function AccountSheet({ account, actions, onClose }: { account?: PersonalAccount
   );
 }
 
+function CashCard({ data, actions }: { data: PersonalData; actions: PersonalActions }) {
+  const cash = cashNow(data);
+  const [mode, setMode] = useState<null | "ajustar" | "cajero">(null);
+  const [val, setVal] = useState("");
+  const n = parseAmount(val);
+  const save = async () => {
+    if (!(n >= 0) || val.trim() === "") return;
+    if (mode === "ajustar") await actions.setCash(n);
+    else if (n > 0) {
+      const id = await actions.cashAccount();
+      // Del banco a tu bolsillo: no es gasto ni ingreso, solo suma a tu efectivo.
+      if (id) await actions.addMove({ kind: "ingreso", amount: n, note: "Saqué del cajero", bucket: null, fixedId: null, goalId: null, accountId: id, ignored: true });
+    }
+    setMode(null);
+    setVal("");
+  };
+  return (
+    <div className="ala-card" style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 18, padding: 16, marginBottom: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 26 }}>💵</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted }}>Efectivo</div>
+          <div style={{ fontSize: 24, fontWeight: 900 }}>{cash.amount == null ? "—" : money(cash.amount)}</div>
+          <div style={{ fontSize: 12, color: C.textMuted }}>
+            {cash.amount == null ? "Anota cuánta plata tienes en la mano o guardada." : cash.spentSince ? `Gastaste ${money(cash.spentSince)} en efectivo desde que lo anotaste.` : "Los gastos que anotes con “💵 Efectivo” se restan solos."}
+          </div>
+        </div>
+      </div>
+      {mode ? (
+        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+          <div style={{ flex: 1 }}>
+            <AmountInput value={val} onChange={setVal} autoFocus placeholder={mode === "ajustar" ? "¿Cuánto tienes?" : "¿Cuánto sacaste?"} />
+          </div>
+          <button className="ala-btn-primary" onClick={() => void save()} style={{ padding: "0 14px" }}>
+            Guardar
+          </button>
+          <button className="ala-btn-secondary" onClick={() => setMode(null)} style={{ padding: "0 12px" }}>
+            ✕
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+          <button className="ala-chip" onClick={() => { setVal(cash.amount != null ? String(Math.max(0, Math.round(cash.amount))) : ""); setMode("ajustar"); }} style={{ padding: "6px 12px" }}>
+            {cash.amount == null ? "Anotar cuánto tengo" : "✏️ Ajustar"}
+          </button>
+          <button className="ala-chip" onClick={() => { setVal(""); setMode("cajero"); }} style={{ padding: "6px 12px" }}>
+            🏧 Saqué del cajero
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CuentasSection({ data, actions, s }: { data: PersonalData; actions: PersonalActions; s: MonthSummary }) {
   const [editing, setEditing] = useState<PersonalAccount | "new" | null>(null);
-  const accounts = data.accounts ?? [];
+  const accounts = (data.accounts ?? []).filter((a) => a.kind !== "efectivo");
   const spentBy = useMemo(() => {
     const m = new Map<string, number>();
     for (const x of s.allMoves) if (x.kind === "gasto" && x.accountId) m.set(x.accountId, (m.get(x.accountId) ?? 0) + x.amount);
@@ -101,6 +156,8 @@ export function CuentasSection({ data, actions, s }: { data: PersonalData; actio
   }, [s.allMoves]);
   const totalBalance = accounts.filter((a) => a.balance != null && a.kind !== "credito").reduce((t, a) => t + (a.balance ?? 0), 0);
   return (
+    <>
+    <CashCard data={data} actions={actions} />
     <div className="ala-card" style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 18, padding: 16, marginBottom: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
         <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 0.8, textTransform: "uppercase", color: C.textMuted }}>Cuentas y tarjetas</div>
@@ -142,6 +199,7 @@ export function CuentasSection({ data, actions, s }: { data: PersonalData; actio
       {s.casaSpent > 0 && <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8 }}>🏠 Este mes pagaste {money(s.casaSpent)} con cuentas de la casa (no se descuenta de tu plata).</div>}
       {editing && <AccountSheet account={editing === "new" ? undefined : editing} actions={actions} onClose={() => setEditing(null)} />}
     </div>
+    </>
   );
 }
 
@@ -540,8 +598,130 @@ function StatementSheet({ data, actions, onClose }: { data: PersonalData; action
 }
 
 // ------------------------------------------------------------ Sección "Automático"
+const RULE_TEXT = { gasto: "💸 gasto", ingreso: "💵 ingreso", no_cuenta: "🔁 no cuenta" } as const;
+function RulesSheet({ data, actions, onClose }: { data: PersonalData; actions: PersonalActions; onClose: () => void }) {
+  const rules = data.rules ?? [];
+  return (
+    <Sheet title="🧠 Lo que Kasa recuerda" onClose={onClose}>
+      <div style={{ fontSize: 13.5, lineHeight: 1.45, marginBottom: 12 }}>
+        Cuando revisas un movimiento y marcas <b>“Hacer siempre esto”</b>, Kasa lo recuerda para esa persona o comercio y la próxima vez lo anota solo, sin preguntarte.
+      </div>
+      {rules.length === 0 ? (
+        <div style={{ fontSize: 13, color: C.textMuted }}>Todavía no le has enseñado nada.</div>
+      ) : (
+        rules.map((r) => (
+          <div key={r.whoKey} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: `1px solid ${C.border}` }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{r.label || r.whoKey}</div>
+              <div style={{ fontSize: 12, color: C.textMuted }}>
+                Siempre {RULE_TEXT[r.action]}
+                {r.action === "gasto" && r.bucket ? ` · ${r.bucket}` : ""}
+              </div>
+            </div>
+            <button className="ala-link" onClick={() => window.confirm(`¿Olvidar la regla para ${r.label || r.whoKey}?`) && void actions.removeRule(r.whoKey)} style={{ fontSize: 12.5 }}>
+              Olvidar
+            </button>
+          </div>
+        ))
+      )}
+    </Sheet>
+  );
+}
+
+function PhoneSheet({ data, actions, onClose }: { data: PersonalData; actions: PersonalActions; onClose: () => void }) {
+  const [key, setKey] = useState<string | null>(null);
+  const [agree, setAgree] = useState(false);
+  const [os, setOs] = useState<"android" | "iphone">(/iphone|ipad/i.test(navigator.userAgent) ? "iphone" : "android");
+  const [copied, setCopied] = useState("");
+  const st = data.phone;
+  const url = `${window.location.origin}/api/movimientos-correo`;
+  const copy = async (what: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+      setTimeout(() => setCopied(""), 1800);
+    } catch {
+      setCopied("");
+    }
+  };
+  const box = { fontSize: 11.5, fontFamily: "ui-monospace, monospace", background: C.segBg, borderRadius: 10, padding: "8px 10px", wordBreak: "break-all", marginBottom: 6 } as const;
+  const step = { display: "flex", gap: 8, fontSize: 13.5, lineHeight: 1.45, marginBottom: 8 } as const;
+  const n = (i: number) => <b style={{ minWidth: 18 }}>{i}.</b>;
+  const bodyAndroid = '{"aviso":{"app":"[not_app_name]","title":"[not_title]","text":"[notification]"}}';
+  const CopyRow = ({ what, text, label }: { what: string; text: string; label: string }) => (
+    <>
+      <div style={{ fontSize: 12, fontWeight: 700, color: C.textMuted }}>{label}</div>
+      <div style={box}>{text}</div>
+      <button className="ala-chip" onClick={() => void copy(what, text)} style={{ padding: "4px 10px", marginBottom: 10 }}>
+        {copied === what ? "✓ Copiado" : "📋 Copiar"}
+      </button>
+    </>
+  );
+  return (
+    <Sheet title="📱 Notificaciones del celular" onClose={onClose}>
+      <div style={{ fontSize: 13.5, lineHeight: 1.45, marginBottom: 10 }}>
+        El aviso del banco llega al celular antes que el correo. Kasa no puede leer las notificaciones por sí sola, pero una app de automatización gratuita de tu teléfono se las puede pasar. Si llegan las dos (notificación y correo), Kasa anota el movimiento <b>una sola vez</b>.
+      </div>
+      {!key ? (
+        <>
+          {st?.connected && (
+            <div style={{ fontSize: 13, background: C.greenSoft, borderRadius: 12, padding: "9px 12px", marginBottom: 10 }}>
+              ✓ Activado{st.lastUsedAt ? ` · último aviso ${ago(st.lastUsedAt)}` : " · esperando el primer aviso"}
+            </div>
+          )}
+          <div style={{ fontSize: 12.5, color: C.textMuted, lineHeight: 1.45, marginBottom: 10 }}>
+            🔒 Solo se envían las notificaciones de las apps que tú elijas (las de tu banco). Kasa las lee con IA (Google Gemini) para sacar monto, comercio y tarjeta, y guarda solo el movimiento, visible solo para ti.
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, marginBottom: 12, cursor: "pointer" }}>
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} style={{ width: 18, height: 18, accentColor: "var(--c-green)" }} />
+            <span>Autorizo que Kasa lea los avisos de mi banco que mi celular le envíe.</span>
+          </label>
+          <button className="ala-btn-primary ala-press" disabled={!agree} onClick={async () => setKey(await actions.newIngestKey(false, "celular"))} style={{ width: "100%", padding: 12, marginBottom: 8 }}>
+            {st?.connected ? "Crear una llave nueva" : "Activar"}
+          </button>
+          {st?.connected && (
+            <button className="ala-btn-secondary" onClick={() => { if (window.confirm("¿Desactivar los avisos del celular? Dejarán de llegar de inmediato.")) { void actions.revokeIngestKey("celular"); onClose(); } }} style={{ width: "100%", padding: 11 }}>
+              Desactivar
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+            <Chip on={os === "android"} onClick={() => setOs("android")}>🤖 Android</Chip>
+            <Chip on={os === "iphone"} onClick={() => setOs("iphone")}>🍎 iPhone</Chip>
+          </div>
+          {os === "android" ? (
+            <>
+              <div style={step}>{n(1)}<span>Instala <b>MacroDroid</b> (gratis) desde Play Store.</span></div>
+              <div style={step}>{n(2)}<span>Toca <b>Agregar macro</b> → Disparador <b>“Notificación”</b> → “Notificación recibida” → elige las apps de tu banco (Santander, Falabella, BancoEstado, Tenpo…). Acepta el permiso de acceso a notificaciones.</span></div>
+              <div style={step}>{n(3)}<span>Acción → <b>Conectividad → Solicitud HTTP</b>. Método <b>POST</b> y pega esto:</span></div>
+              <CopyRow what="url" text={url} label="URL" />
+              <CopyRow what="head" text={`x-kasa-key: ${key}`} label="Encabezado (cabecera)" />
+              <CopyRow what="body" text={bodyAndroid} label="Cuerpo · tipo JSON" />
+              <div style={step}>{n(4)}<span>Guarda la macro. ¡Listo! Tu próxima compra aparece en Plata → Mía con 📱 para que confirmes qué es.</span></div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 12.5, color: C.textMuted, lineHeight: 1.45, marginBottom: 10 }}>En iPhone, Apple no deja leer las notificaciones de otras apps. Sí se puede con los <b>pagos con Apple Pay</b> y con los <b>SMS del banco</b>, usando la app Atajos (viene en tu iPhone).</div>
+              <div style={step}>{n(1)}<span>Abre <b>Atajos</b> → <b>Automatización</b> → <b>+</b> → elige <b>“Transacción”</b> (pagos con Wallet) y marca “Ejecutar inmediatamente”.</span></div>
+              <div style={step}>{n(2)}<span>Agrega la acción <b>“Obtener contenido de URL”</b>. Pega la URL, toca “Mostrar más”: método <b>POST</b>, agrega un encabezado y en Cuerpo elige <b>JSON</b>:</span></div>
+              <CopyRow what="url" text={url} label="URL" />
+              <CopyRow what="hk" text="x-kasa-key" label="Encabezado · clave" />
+              <CopyRow what="hv" text={key} label="Encabezado · valor" />
+              <div style={step}>{n(3)}<span>En el cuerpo JSON agrega un campo de texto llamado <b>aviso</b> y como valor escribe “Compra de ” + la variable <b>Monto</b> + “ en ” + <b>Comercio</b> + “ con ” + <b>Tarjeta</b>.</span></div>
+              <div style={step}>{n(4)}<span>Para SMS del banco: otra automatización <b>“Mensaje”</b> → remitente tu banco → misma acción, con aviso = la variable <b>Mensaje</b>.</span></div>
+            </>
+          )}
+          <div style={{ fontSize: 12, color: C.textMuted, lineHeight: 1.45 }}>🔒 La llave es solo tuya y es distinta a la del correo: no la compartas. Si la pierdes, crea una nueva aquí (la anterior deja de funcionar).</div>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 export function AutoSection({ data, actions }: { data: PersonalData; actions: PersonalActions }) {
-  const [open, setOpen] = useState<null | "correo" | "cartola">(null);
+  const [open, setOpen] = useState<null | "correo" | "cartola" | "celular" | "reglas">(null);
   const ing = data.ingest;
   const fromEmail = data.moves.filter((m) => m.source === "correo" && Date.now() - m.at < 7 * 864e5).length;
   const tile = { display: "grid", gap: 2, padding: "12px", borderRadius: 14, border: `1px solid ${C.border}`, background: C.card, color: C.text, textAlign: "left", cursor: "pointer" } as const;
@@ -560,6 +740,20 @@ export function AutoSection({ data, actions }: { data: PersonalData; actions: Pe
         <span style={{ fontWeight: 800, fontSize: 13.5 }}>Subir cartola</span>
         <span style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>PDF, foto o CSV</span>
       </button>
+      <button className="ala-press" style={tile} onClick={() => setOpen("celular")}>
+        <span style={{ fontSize: 20 }}>📱</span>
+        <span style={{ fontWeight: 800, fontSize: 13.5 }}>Notificaciones del celular</span>
+        <span style={{ fontSize: 11.5, color: data.phone?.connected ? C.green : C.textMuted, fontWeight: 700 }}>
+          {data.phone?.connected ? (data.phone.lastUsedAt ? `✓ Último aviso ${ago(data.phone.lastUsedAt)}` : "✓ Esperando el primer aviso") : "Más rápido que el correo"}
+        </span>
+      </button>
+      <button className="ala-press" style={tile} onClick={() => setOpen("reglas")}>
+        <span style={{ fontSize: 20 }}>🧠</span>
+        <span style={{ fontWeight: 800, fontSize: 13.5 }}>Lo que Kasa recuerda</span>
+        <span style={{ fontSize: 11.5, color: C.textMuted, fontWeight: 700 }}>{data.rules?.length ? `${data.rules.length} ${data.rules.length === 1 ? "regla" : "reglas"}` : "Aún nada"}</span>
+      </button>
+      {open === "celular" && <PhoneSheet data={data} actions={actions} onClose={() => setOpen(null)} />}
+      {open === "reglas" && <RulesSheet data={data} actions={actions} onClose={() => setOpen(null)} />}
       {open === "correo" && <ConnectEmailSheet data={data} actions={actions} onClose={() => setOpen(null)} />}
       {open === "cartola" && <StatementSheet data={data} actions={actions} onClose={() => setOpen(null)} />}
     </div>

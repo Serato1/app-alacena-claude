@@ -136,6 +136,7 @@ const TOPICS: Topic[] = [
     body: (
       <>
         <p>Aquí se lleva la plata que comparten en la casa.</p>
+        <p>Para anotar algo al toque (feria, súper, gas…), usa el botón <b>“➕ Anotar gasto de la casa”</b>: pones el monto y eliges de qué cuenta sale.</p>
         <H>Para empezar (lo hace quien administra el hogar)</H>
         <Steps
           items={[
@@ -230,7 +231,7 @@ const TOPICS: Topic[] = [
         <Steps
           items={[
             "“Te queda” es lo libre que te queda este mes, y cuánto puedes gastar por día.",
-            "💸 Gasto, 🐷 Ahorrar y 💵 Ingreso anotan movimientos al toque.",
+            "💸 Gasto, 🐷 Ahorrar y 💵 Ingreso anotan movimientos al toque. Si pagaste en efectivo, elige “💵 Efectivo” en “¿Con qué pagaste?”.",
             "📊 Resumen: tus gastos fijos personales y en qué gastas. Cada gasto fijo tiene monto, día de vencimiento, con qué lo pagas y un detalle; arriba ves “✓ Pagado” y “⏳ Falta pagar”. Toca el círculo al pagarlo, o toca el nombre para cambiar el monto solo de este mes, pagar otro monto o editarlo.",
             "🧾 Movimientos: todo lo del mes. 🔁 es una transferencia, 📧 llegó solo del correo, 📄 de una cartola.",
             "💳 Cuentas: tus tarjetas y cuentas, cuánto tiene cada una y para qué la usas (personal, casa, ahorro…). Los gastos de una cuenta “de la casa” no se descuentan de lo tuyo.",
@@ -260,6 +261,13 @@ const TOPICS: Topic[] = [
         />
         <p>Cada movimiento queda en la tarjeta o cuenta correcta: Kasa la reconoce por el banco y los últimos 4 dígitos. Si es una tarjeta que aún no tienes en 💳 Cuentas, la crea sola (después puedes cambiarle el nombre o el uso).</p>
         <p>En “Correo del banco” ves si funciona: “✓ Revisado hace X min”. Si dice “⚠️ Falta un paso”, el programa todavía no corre en tu Gmail: reinstálalo y ejecuta “configurar”.</p>
+        <H>🔎 Tú decides qué es cada movimiento</H>
+        <p>Todo lo que Kasa detecta queda “por revisar”. En el Resumen de Mía aparece un aviso: tócalo y elige para cada uno <b>💸 Gasto mío</b> (con su categoría), <b>📌 Pago de un gasto fijo</b>, <b>💵 Ingreso</b> o <b>🔁 No cuenta</b> (por ejemplo, plata que te pidieron pasar a otra cuenta o un traspaso entre tus cuentas). También puedes tocar cualquier movimiento después para cambiarlo.</p>
+        <Tip>Marca “Hacer siempre esto con …” y Kasa lo recordará para esa persona o comercio. Lo ves y lo borras en 💳 Cuentas → 🧠 Lo que Kasa recuerda.</Tip>
+        <H>📌 Tarjeta para pagos fijos</H>
+        <p>Si en 💳 Cuentas marcas una tarjeta como <b>“Pagos fijos”</b>, cada pago detectado en ella se compara con tus gastos fijos: si el monto calza, queda marcado como pagado solo. Con una cuenta de uso <b>“Gastos de la casa”</b> pasa lo mismo con las cuentas fijas de la casa.</p>
+        <H>📱 Notificaciones del celular</H>
+        <p>El aviso del banco llega antes al celular. En Android, la app gratuita MacroDroid le pasa a Kasa las notificaciones de las apps de tu banco que elijas. En iPhone, Atajos puede enviar los pagos con Apple Pay y los SMS del banco. Si llegan correo y notificación del mismo pago, se anota una sola vez. Los pasos están en 💳 Cuentas → 📱 Notificaciones del celular.</p>
         <Tip>Las transferencias que te hacen quedan como ingreso, no como gasto. Las que van entre tus propias cuentas no se cuentan.</Tip>
         <H>📄 Subir cartola</H>
         <p>Descarga la cartola desde tu banco (PDF, foto o CSV) y súbela. La IA lee los movimientos y tú eliges cuáles guardar. Los repetidos no se duplican. Si el PDF tiene clave, sube una captura de pantalla.</p>

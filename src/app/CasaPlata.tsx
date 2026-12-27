@@ -29,7 +29,7 @@ const payDayText = (d: number | null) => (d == null ? "" : d === 0 ? "el último
 export function CasaPlata({ householdId, ownerId, userId, purchases }: { householdId: string; ownerId: string | null; userId: string; purchases: Purchase[] }) {
   const { data, loaded, error, actions } = useHouseFinance(householdId, ownerId);
   const [offset, setOffset] = useState(0);
-  const [sheet, setSheet] = useState<null | { bill?: HouseBill | null; kind?: "fijo" | "variable"; pay?: HouseBill; detail?: HouseBill } | "settings" | "access">(null);
+  const [sheet, setSheet] = useState<null | { bill?: HouseBill | null; kind?: "fijo" | "variable"; pay?: HouseBill; detail?: HouseBill } | "settings" | "access" | "quick">(null);
   const now = new Date();
   const monthDate = new Date(now.getFullYear(), now.getMonth() - offset, 1);
   const month = monthOf(monthDate.getTime());
@@ -115,6 +115,11 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
             </button>
           </div>
 
+          {isCurrent && data.bills.length > 0 && (
+            <button className="ala-btn-primary ala-press" onClick={() => setSheet("quick")} style={{ width: "100%", padding: 13, marginBottom: 12, fontSize: 15 }}>
+              ➕ Anotar gasto de la casa
+            </button>
+          )}
           {/* ---------- Resumen ---------- */}
           <div className="ala-card" style={card}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -296,6 +301,7 @@ export function CasaPlata({ householdId, ownerId, userId, purchases }: { househo
       )}
       {!owner && <div style={{ ...muted, textAlign: "center", padding: "0 12px 12px" }}>El presupuesto y los aportes los cambia quien administra el hogar. Las cuentas y pagos los puede anotar cualquiera con acceso.</div>}
 
+      {sheet === "quick" && <QuickSheet bills={data.bills} month={month} actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "settings" && <SettingsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "access" && <AccessSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
       {sheet && typeof sheet === "object" && "bill" in sheet && <BillSheet bill={sheet.bill ?? null} defaultKind={sheet.kind} actions={actions} onClose={() => setSheet(null)} />}
@@ -563,6 +569,44 @@ function BillSheet({ bill, defaultKind, actions, onClose }: { bill: HouseBill | 
           Borrar cuenta
         </button>
       )}
+    </Sheet>
+  );
+}
+
+/** Anotar rápido: monto + en qué cuenta de la casa. Lo usual (variables) aparece primero. */
+function QuickSheet({ bills, month, actions, onClose }: { bills: HouseBill[]; month: string; actions: HouseActions; onClose: () => void }) {
+  const ordered = [...bills.filter((b) => b.kind === "variable"), ...bills.filter((b) => b.kind !== "variable")];
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [billId, setBillId] = useState<string | null>(ordered[0]?.id ?? null);
+  const [busy, setBusy] = useState(false);
+  const n = parseAmount(amount);
+  return (
+    <Sheet title="➕ Gasto de la casa" onClose={onClose}>
+      <AmountInput value={amount} onChange={setAmount} autoFocus big />
+      <input className="ala-input" placeholder="¿Qué fue? (opcional)" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} style={{ width: "100%", boxSizing: "border-box", margin: "8px 0 12px" }} />
+      <div style={{ ...muted, marginBottom: 6 }}>¿De qué cuenta sale?</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
+        {ordered.map((b) => (
+          <Chip key={b.id} on={billId === b.id} onClick={() => setBillId(b.id)}>
+            {b.emoji} {b.name}
+          </Chip>
+        ))}
+      </div>
+      <button
+        className="ala-btn-primary ala-press"
+        disabled={!(n > 0) || !billId || busy}
+        onClick={async () => {
+          setBusy(true);
+          vibrate(10);
+          const ok = await actions.addPayment({ billId, month, amount: n, note: note.trim() || null });
+          setBusy(false);
+          if (ok) onClose();
+        }}
+        style={{ width: "100%", padding: 13 }}
+      >
+        Anotar {n > 0 ? money(n) : ""}
+      </button>
     </Sheet>
   );
 }

@@ -13,12 +13,15 @@ export type PersonalFixed = { id: string; name: string; amount: number; emoji?: 
 export type PersonalGoal = { id: string; name: string; emoji: string; target: number | null };
 export type MoveKind = "gasto" | "ingreso" | "ahorro" | "retiro";
 export type AccountKind = "debito" | "credito" | "digital" | "efectivo";
-export type AccountPurpose = "personal" | "casa" | "ahorro" | "entretenimiento" | "mascotas" | "otro";
-export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null };
+export type AccountPurpose = "personal" | "casa" | "fijos" | "ahorro" | "entretenimiento" | "mascotas" | "otro";
+export type PersonalAccount = { id: string; name: string; bank: string | null; last4: string | null; kind: AccountKind; purpose: AccountPurpose; balance: number | null; monthly: number | null; /** Cuándo se anotó el saldo (para el efectivo: lo gastado después se resta solo). */ balanceAt?: number | null };
 export type IngestStatus = { connected: boolean; lastUsedAt: number | null; /** Última vez que el programa de Gmail revisó (aunque no hubiera correos nuevos). */ lastSeenAt?: number | null; uses: number; readPdfs?: boolean; consentedAt?: number | null };
+/** Lo que el usuario le enseñó a Kasa: "con X, siempre haz Y". */
+export type MoveRule = { whoKey: string; label: string | null; action: "gasto" | "ingreso" | "no_cuenta"; bucket: string | null };
 export const PURPOSES: Array<{ key: AccountPurpose; label: string; emoji: string }> = [
   { key: "personal", label: "Personal", emoji: "👤" },
   { key: "casa", label: "Gastos de la casa", emoji: "🏠" },
+  { key: "fijos", label: "Pagos fijos", emoji: "📌" },
   { key: "ahorro", label: "Ahorro", emoji: "🐷" },
   { key: "entretenimiento", label: "Entretenimiento", emoji: "🎬" },
   { key: "mascotas", label: "Mascotas", emoji: "🐾" },
@@ -30,8 +33,8 @@ export const KINDS: Array<{ key: AccountKind; label: string }> = [
   { key: "digital", label: "Billetera digital" },
   { key: "efectivo", label: "Efectivo" },
 ];
-export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number; accountId?: string | null; source?: "manual" | "correo" | "cartola"; merchant?: string | null; isTransfer?: boolean };
-export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; accounts?: PersonalAccount[]; ingest?: IngestStatus; fixed: PersonalFixed[]; /** Monto de un gasto fijo solo para un mes: clave `${fixedId}|${YYYY-MM}`. */ fixedMonths?: Record<string, number>; goals: PersonalGoal[]; moves: PersonalMove[] };
+export type PersonalMove = { id: string; kind: MoveKind; amount: number; note: string; bucket: string | null; fixedId: string | null; goalId: string | null; at: number; accountId?: string | null; source?: "manual" | "correo" | "cartola" | "aviso"; merchant?: string | null; isTransfer?: boolean; /** Detectado automáticamente y todavía sin confirmar. */ review?: boolean; /** "No cuenta": se ve, pero no suma ni resta. */ ignored?: boolean; whoKey?: string | null; housePaymentId?: string | null };
+export type PersonalData = { budget: PersonalBudget | null; months?: PersonalMonth[]; accounts?: PersonalAccount[]; ingest?: IngestStatus; phone?: IngestStatus; rules?: MoveRule[]; fixed: PersonalFixed[]; /** Monto de un gasto fijo solo para un mes: clave `${fixedId}|${YYYY-MM}`. */ fixedMonths?: Record<string, number>; goals: PersonalGoal[]; moves: PersonalMove[] };
 
 export const DEFAULT_BUCKETS: Bucket[] = [
   { name: "Comida y salidas", emoji: "🍔" },
@@ -126,6 +129,8 @@ export type MonthSummary = {
   /** Todos los movimientos del mes, incluidos los de cuentas de la casa. */
   allMoves: PersonalMove[];
   casaSpent: number;
+  /** Todo lo del mes para mostrar, incluido lo que "no cuenta". */
+  shown: PersonalMove[];
 };
 
 export function monthSummary(d: PersonalData, offset = 0, now = new Date()): MonthSummary {
@@ -133,7 +138,9 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const start = s.getTime();
   const end = new Date(s.getFullYear(), s.getMonth() + 1, 1).getTime();
   const isCurrent = offset === 0;
-  const allMoves = d.moves.filter((m) => m.at >= start && m.at < end).sort((a, b) => b.at - a.at);
+  const shown = d.moves.filter((m) => m.at >= start && m.at < end).sort((a, b) => b.at - a.at);
+  // Lo marcado como "no cuenta" (entre mis cuentas, me lo pasaron, etc.) no suma ni resta.
+  const allMoves = shown.filter((m) => !m.ignored);
   // Lo pagado con cuentas de la casa no sale de la plata personal.
   const casaIds = new Set((d.accounts ?? []).filter((a) => a.purpose === "casa").map((a) => a.id));
   const isCasa = (m: PersonalMove) => !!m.accountId && casaIds.has(m.accountId);
@@ -160,7 +167,24 @@ export function monthSummary(d: PersonalData, offset = 0, now = new Date()): Mon
   const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : 0;
   const byBucket = new Map<string, number>();
   for (const m of moves) if (m.kind === "gasto" && !m.fixedId) byBucket.set(m.bucket || "Otros", (byBucket.get(m.bucket || "Otros") ?? 0) + m.amount);
-  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedAmount, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, casaSpent };
+  return { start, end, isCurrent, info, free, extra, spent, fixedTotal, fixedPaid, fixedPaidAmt, fixedAmount, fixedPending, variable, saved, withdrawn, left, daysLeft, perDay: daysLeft > 0 ? Math.max(0, left) / daysLeft : 0, byBucket, moves, allMoves, shown, casaSpent };
+}
+
+/** Efectivo que tienes ahora: lo último que anotaste + lo que entró − lo que gastaste en efectivo desde entonces. */
+export function cashNow(d: PersonalData): { account: PersonalAccount | null; amount: number | null; spentSince: number } {
+  const account = (d.accounts ?? []).find((a) => a.kind === "efectivo") ?? null;
+  if (!account || account.balance == null) return { account, amount: null, spentSince: 0 };
+  const since = account.balanceAt ?? 0;
+  let amount = account.balance, spentSince = 0;
+  for (const m of d.moves) {
+    if (m.accountId !== account.id || m.at < since) continue;
+    if (m.kind === "ingreso" || m.kind === "retiro") amount += m.amount;
+    else {
+      amount -= m.amount;
+      if (m.kind === "gasto") spentSince += m.amount;
+    }
+  }
+  return { account, amount, spentSince };
 }
 
 /** Lo ahorrado (de todos los meses) por meta; la clave "" es el ahorro sin meta. */
@@ -198,7 +222,7 @@ export function usePersonal(userId: string) {
   const load = useCallback(async () => {
     const since = new Date();
     since.setMonth(since.getMonth() - 13, 1);
-    const [b, f, g, m, all, mo, ac, ik, fm] = await Promise.all([
+    const [b, f, g, m, all, mo, ac, ikAll, fm, ru] = await Promise.all([
       supabase.from("personal_budget").select("*").eq("user_id", userId).maybeSingle(),
       supabase.from("personal_fixed").select("*").eq("user_id", userId).order("created_at"),
       supabase.from("personal_goals").select("*").eq("user_id", userId).order("created_at"),
@@ -207,9 +231,24 @@ export function usePersonal(userId: string) {
       supabase.from("personal_moves").select("*").eq("user_id", userId).in("kind", ["ahorro", "retiro"]).lt("at", since.toISOString()).limit(2000),
       supabase.from("personal_months").select("*").eq("user_id", userId).gte("month", monthKey(since.getTime())),
       supabase.from("personal_accounts").select("*").eq("user_id", userId).order("created_at"),
-      supabase.from("personal_ingest_keys").select("last_used_at,last_seen_at,uses,read_pdfs,consented_at").eq("user_id", userId).maybeSingle(),
+      supabase.from("personal_ingest_keys").select("label,last_used_at,last_seen_at,uses,read_pdfs,consented_at").eq("user_id", userId),
       supabase.from("personal_fixed_months").select("fixed_id,month,amount").eq("user_id", userId).gte("month", monthKey(since.getTime())),
+      supabase.from("personal_rules").select("who_key,label,action,bucket").eq("user_id", userId).order("created_at"),
     ]);
+    const keyRows = (ikAll.data ?? []) as Record<string, unknown>[];
+    const ingestOf = (label: string): IngestStatus => {
+      const k = keyRows.find((x) => (x.label ?? "gmail") === label);
+      return k
+        ? {
+            connected: true,
+            lastUsedAt: k.last_used_at ? new Date(String(k.last_used_at)).getTime() : null,
+            lastSeenAt: k.last_seen_at ? new Date(String(k.last_seen_at)).getTime() : null,
+            uses: num(k.uses),
+            readPdfs: !!k.read_pdfs,
+            consentedAt: k.consented_at ? new Date(String(k.consented_at)).getTime() : null,
+          }
+        : { connected: false, lastUsedAt: null, uses: 0 };
+    };
     const err = b.error ?? f.error ?? g.error ?? m.error;
     if (err) {
       setError("No se pudo cargar. Revisa tu conexión.");
@@ -230,6 +269,10 @@ export function usePersonal(userId: string) {
       source: ((x.source as string) ?? "manual") as PersonalMove["source"],
       merchant: (x.merchant as string) ?? null,
       isTransfer: !!x.is_transfer,
+      review: !!x.review,
+      ignored: !!x.ignored,
+      whoKey: (x.who_key as string | null) ?? null,
+      housePaymentId: (x.house_payment_id as string | null) ?? null,
     });
     const next: PersonalData = {
       budget: row
@@ -252,17 +295,12 @@ export function usePersonal(userId: string) {
         kind: x.kind as AccountKind,
         purpose: x.purpose as AccountPurpose,
         balance: numOrNull(x.balance),
+        balanceAt: x.balance_at ? new Date(String(x.balance_at)).getTime() : null,
         monthly: numOrNull(x.monthly),
       })),
-      ingest: ik.data
-        ? {
-            connected: true,
-            lastUsedAt: ik.data.last_used_at ? new Date(String(ik.data.last_used_at)).getTime() : null,
-            lastSeenAt: ik.data.last_seen_at ? new Date(String(ik.data.last_seen_at)).getTime() : null,
-            uses: num(ik.data.uses),
-            readPdfs: !!ik.data.read_pdfs,
-            consentedAt: ik.data.consented_at ? new Date(String(ik.data.consented_at)).getTime() : null,
-          } : { connected: false, lastUsedAt: null, uses: 0 },
+      ingest: ingestOf("gmail"),
+      phone: ingestOf("celular"),
+      rules: ((ru.data ?? []) as Record<string, unknown>[]).map((x) => ({ whoKey: String(x.who_key), label: (x.label as string | null) ?? null, action: x.action as MoveRule["action"], bucket: (x.bucket as string | null) ?? null })),
       fixed: ((f.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), amount: num(x.amount), emoji: String(x.emoji ?? "📌"), dueDay: (x.due_day as number | null) ?? null, detail: (x.detail as string | null) ?? null, accountId: (x.account_id as string | null) ?? null })),
       goals: ((g.data ?? []) as Record<string, unknown>[]).map((x) => ({ id: String(x.id), name: String(x.name), emoji: String(x.emoji ?? "🎯"), target: numOrNull(x.target) })),
       moves: [...new Map([...((m.data ?? []) as Record<string, unknown>[]), ...((all.data ?? []) as Record<string, unknown>[])].map((x) => [String(x.id), x])).values()].map(toMove),
@@ -326,7 +364,9 @@ export function usePersonal(userId: string) {
       return run(() => supabase.from("personal_months").delete().eq("user_id", userId).eq("month", month));
     },
     saveAccount: async (a: Omit<PersonalAccount, "id"> & { id?: string }) => {
-      const row = { name: a.name.slice(0, 40), bank: a.bank?.slice(0, 40) || null, last4: a.last4 && /^\d{4}$/.test(a.last4) ? a.last4 : null, kind: a.kind, purpose: a.purpose, balance: a.balance, monthly: a.monthly };
+      const prevBal = a.id ? (data.accounts ?? []).find((x) => x.id === a.id)?.balance : undefined;
+      const balanceAt = a.balance != null && (prevBal === undefined || prevBal !== a.balance) ? new Date().toISOString() : undefined;
+      const row = { name: a.name.slice(0, 40), bank: a.bank?.slice(0, 40) || null, last4: a.last4 && /^\d{4}$/.test(a.last4) ? a.last4 : null, kind: a.kind, purpose: a.purpose, balance: a.balance, monthly: a.monthly, ...(balanceAt ? { balance_at: balanceAt } : {}) };
       if (a.id) {
         patch((d) => ({ ...d, accounts: (d.accounts ?? []).map((x) => (x.id === a.id ? { ...x, ...row } : x)) }));
         await run(() => supabase.from("personal_accounts").update(row).eq("id", a.id!));
@@ -336,24 +376,58 @@ export function usePersonal(userId: string) {
         if (ok) await load();
       }
     },
+    /** La "cuenta" Efectivo (cash): si no existe, la crea. Devuelve su id. */
+    cashAccount: async (): Promise<string | null> => {
+      const have = (data.accounts ?? []).find((a) => a.kind === "efectivo");
+      if (have && !have.id.startsWith("tmp-")) return have.id;
+      const { data: row, error: e } = await supabase.from("personal_accounts").insert({ name: "Efectivo", kind: "efectivo", purpose: "personal" }).select("id").single();
+      if (e || !row) return null;
+      await load();
+      return String((row as { id: string }).id);
+    },
     removeAccount: async (id: string) => {
       patch((d) => ({ ...d, accounts: (d.accounts ?? []).filter((x) => x.id !== id), moves: d.moves.map((m) => (m.accountId === id ? { ...m, accountId: null } : m)) }));
       await run(() => supabase.from("personal_accounts").delete().eq("id", id));
     },
     /** Crea la llave personal para el script del correo (se muestra una sola vez). */
-    newIngestKey: async (readPdfs: boolean): Promise<string | null> => {
+    newIngestKey: async (readPdfs: boolean, label: "gmail" | "celular" = "gmail"): Promise<string | null> => {
       // Solo con la autorización expresa del usuario (la base de datos la exige).
-      const { data: k, error: e } = await supabase.rpc("personal_ingest_key_new", { p_consent: true, p_read_pdfs: readPdfs });
+      const { data: k, error: e } = await supabase.rpc("personal_ingest_key_new", { p_consent: true, p_read_pdfs: readPdfs, p_label: label });
       if (e || typeof k !== "string") {
         setError("No se pudo crear la conexión. Intenta de nuevo.");
         return null;
       }
-      patch((d) => ({ ...d, ingest: { connected: true, lastUsedAt: null, uses: 0, readPdfs, consentedAt: Date.now() } }));
+      const st: IngestStatus = { connected: true, lastUsedAt: null, lastSeenAt: null, uses: 0, readPdfs, consentedAt: Date.now() };
+      patch((d) => (label === "gmail" ? { ...d, ingest: st } : { ...d, phone: st }));
       return k;
     },
-    revokeIngestKey: async () => {
-      patch((d) => ({ ...d, ingest: { connected: false, lastUsedAt: null, uses: 0 } }));
-      await run(() => supabase.from("personal_ingest_keys").delete().eq("user_id", userId));
+    revokeIngestKey: async (label: "gmail" | "celular" = "gmail") => {
+      const off: IngestStatus = { connected: false, lastUsedAt: null, uses: 0 };
+      patch((d) => (label === "gmail" ? { ...d, ingest: off } : { ...d, phone: off }));
+      await run(() => supabase.from("personal_ingest_keys").delete().eq("user_id", userId).eq("label", label));
+    },
+    /**
+     * El usuario define qué es un movimiento detectado: gasto (con categoría o gasto fijo), ingreso o "no cuenta".
+     * Con remember, Kasa lo hace solo la próxima vez con esa persona o comercio (y ordena los pendientes iguales).
+     */
+    classifyMove: async (m: PersonalMove, c: { action: "gasto" | "ingreso" | "no_cuenta"; bucket?: string | null; fixedId?: string | null }, remember: boolean) => {
+      const kind: MoveKind = c.action === "ingreso" ? "ingreso" : c.action === "gasto" ? "gasto" : m.kind;
+      const row = { kind, ignored: c.action === "no_cuenta", review: false, bucket: kind === "gasto" && c.action === "gasto" && !c.fixedId ? (c.bucket ?? m.bucket ?? "Otros") : kind === "gasto" ? m.bucket : null, fixed_id: c.action === "gasto" ? (c.fixedId ?? null) : null };
+      const apply = (x: PersonalMove): PersonalMove => ({ ...x, kind, ignored: row.ignored, review: false, bucket: row.bucket, fixedId: row.fixed_id });
+      const sameWho = remember && m.whoKey ? (x: PersonalMove) => x.id !== m.id && x.review && x.whoKey === m.whoKey : () => false;
+      patch((d) => ({ ...d, moves: d.moves.map((x) => (x.id === m.id ? apply(x) : sameWho(x) ? { ...apply(x), fixedId: null } : x)), rules: remember && m.whoKey ? [...(d.rules ?? []).filter((r) => r.whoKey !== m.whoKey), { whoKey: m.whoKey, label: m.merchant || m.note || m.whoKey, action: c.action, bucket: row.bucket }] : d.rules }));
+      // Si ese pago había quedado anotado como cuenta de la casa y ya no es gasto, se quita de allá.
+      if (m.housePaymentId && c.action !== "gasto") await supabase.from("house_bill_payments").delete().eq("id", m.housePaymentId);
+      const ok = await run(() => supabase.from("personal_moves").update(row).eq("id", m.id));
+      if (ok && remember && m.whoKey) {
+        await run(() => supabase.from("personal_rules").upsert({ who_key: m.whoKey!, label: (m.merchant || m.note || m.whoKey!).slice(0, 80), action: c.action, bucket: c.action === "gasto" ? row.bucket : null }));
+        await run(() => supabase.from("personal_moves").update({ ...row, fixed_id: null }).eq("user_id", userId).eq("review", true).eq("who_key", m.whoKey!));
+      }
+      return ok;
+    },
+    removeRule: async (whoKey: string) => {
+      patch((d) => ({ ...d, rules: (d.rules ?? []).filter((r) => r.whoKey !== whoKey) }));
+      await run(() => supabase.from("personal_rules").delete().eq("who_key", whoKey));
     },
     /** Guarda varios movimientos (cartola). Los repetidos (mismo external_id) se ignoran. */
     importMoves: async (rows: Array<{ kind: MoveKind; amount: number; note: string; bucket: string | null; accountId: string | null; merchant: string; externalId: string; at: number; transfer?: boolean }>) => {
@@ -420,6 +494,14 @@ export function usePersonal(userId: string) {
       patch((d) => ({ ...d, goals: d.goals.filter((g) => g.id !== id), moves: d.moves.map((m) => (m.goalId === id ? { ...m, goalId: null } : m)) }));
       await run(() => supabase.from("personal_goals").delete().eq("id", id));
     },
+    /** Cuánto efectivo tienes: lo anotado + lo que entró − lo gastado en efectivo desde entonces. */
+    setCash: async (amount: number) => {
+      const id = await actions.cashAccount();
+      if (!id) return false;
+      const at = new Date().toISOString();
+      patch((d) => ({ ...d, accounts: (d.accounts ?? []).map((x) => (x.id === id ? { ...x, balance: amount, balanceAt: Date.now() } : x)) }));
+      return run(() => supabase.from("personal_accounts").update({ balance: amount, balance_at: at }).eq("id", id));
+    },
     addMove: async (m: Omit<PersonalMove, "id" | "at"> & { at?: number }) => {
       const at = m.at ?? Date.now();
       patch((d) => ({ ...d, moves: [{ ...m, id: tmp(), at }, ...d.moves] }));
@@ -432,6 +514,7 @@ export function usePersonal(userId: string) {
           fixed_id: m.fixedId,
           goal_id: m.goalId,
           account_id: m.accountId ?? null,
+          ignored: !!m.ignored,
           at: new Date(at).toISOString(),
         }),
       );

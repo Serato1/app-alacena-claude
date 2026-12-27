@@ -4,12 +4,14 @@ import { geminiJSON } from "./gemini.js";
 
 export type BankType = "compra" | "ingreso" | "transferencia_recibida" | "transferencia_enviada" | "transferencia_propia" | "otro";
 /** Convierte un tipo leído por la IA en un movimiento de "Mi plata" (o null si no corresponde guardarlo). */
-export function toMove(t: BankType): { kind: "gasto" | "ingreso"; transfer: boolean } | null {
-  if (t === "compra") return { kind: "gasto", transfer: false };
-  if (t === "ingreso") return { kind: "ingreso", transfer: false };
-  if (t === "transferencia_recibida") return { kind: "ingreso", transfer: true };
-  if (t === "transferencia_enviada") return { kind: "gasto", transfer: true };
-  return null; // entre cuentas propias u otros avisos: no cambia la plata
+export function toMove(t: BankType): { kind: "gasto" | "ingreso"; transfer: boolean; ignored: boolean } | null {
+  if (t === "compra") return { kind: "gasto", transfer: false, ignored: false };
+  if (t === "ingreso") return { kind: "ingreso", transfer: false, ignored: false };
+  if (t === "transferencia_recibida") return { kind: "ingreso", transfer: true, ignored: false };
+  if (t === "transferencia_enviada") return { kind: "gasto", transfer: true, ignored: false };
+  // Entre tus propias cuentas: se anota para que lo veas, pero "no cuenta" en tu plata.
+  if (t === "transferencia_propia") return { kind: "gasto", transfer: true, ignored: true };
+  return null; // promociones, avisos de seguridad, etc.
 }
 
 export type BankItem = {
@@ -80,7 +82,7 @@ export async function readBankEmails(emails: BankEmail[], buckets: string[], acc
       [
         {
           text:
-            "Eres un asistente de finanzas personales. Abajo hay correos que un banco o billetera le envió al usuario (avisos de compra, comprobantes de transferencia, abonos). Para CADA correo devuelve un item con ref = su email_id, diciendo qué movimiento de dinero es, o 'otro' si no es un movimiento.\n" +
+            "Eres un asistente de finanzas personales. Abajo hay correos o notificaciones del celular que un banco o billetera le envió al usuario (avisos de compra, comprobantes de transferencia, abonos). Las notificaciones son cortas (ej: 'Compra por $12.990 en LIDER con tarjeta ****1234'). Para CADA correo devuelve un item con ref = su email_id, diciendo qué movimiento de dinero es, o 'otro' si no es un movimiento.\n" +
             RULES(buckets, accounts) +
             "\n\n" +
             text,

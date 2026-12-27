@@ -328,7 +328,9 @@ function MoveSheet({ kind, data, actions, goalId, onClose }: { kind: MoveKind; d
           e.preventDefault();
           if (!(n > 0)) return;
           vibrate(10);
-          void actions.addMove({ kind, amount: n, note: note.trim(), bucket: kind === "gasto" ? bucket : null, fixedId: null, goalId: kind === "ahorro" || kind === "retiro" ? goal : null, accountId: account });
+          const goalId = kind === "ahorro" || kind === "retiro" ? goal : null;
+          if (account === CASH) void actions.cashAccount().then((id) => actions.addMove({ kind, amount: n, note: note.trim(), bucket: kind === "gasto" ? bucket : null, fixedId: null, goalId, accountId: id }));
+          else void actions.addMove({ kind, amount: n, note: note.trim(), bucket: kind === "gasto" ? bucket : null, fixedId: null, goalId, accountId: account });
           onClose();
         }}
       >
@@ -350,10 +352,15 @@ function MoveSheet({ kind, data, actions, goalId, onClose }: { kind: MoveKind; d
             ))}
           </div>
         )}
-        {accounts.length > 0 && (
+        {(accounts.length > 0 || kind === "gasto" || kind === "ingreso") && (
           <>
             <div style={{ fontSize: 12, fontWeight: 700, color: C.textMuted, margin: "12px 0 6px" }}>{kind === "gasto" ? "¿Con qué pagaste?" : kind === "ingreso" ? "¿A qué cuenta llegó?" : "¿En qué cuenta?"}</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {(kind === "gasto" || kind === "ingreso") && !accounts.some((a) => a.kind === "efectivo") && (
+                <Chip on={account === CASH} onClick={() => setAccount(CASH)}>
+                  💵 Efectivo
+                </Chip>
+              )}
               {accounts.map((a) => (
                 <Chip key={a.id} on={account === a.id} onClick={() => setAccount(a.id)}>
                   {accountLabel(a)}
@@ -476,7 +483,111 @@ function GoalForm({ actions, onDone }: { actions: PersonalActions; onDone: () =>
 
 const KIND_ICON: Record<MoveKind, string> = { gasto: "💸", ingreso: "💵", ahorro: "🐷", retiro: "↩️" };
 
-function MoveRow({ m, data, onRemove }: { m: PersonalMove; data: PersonalData; onRemove: () => void }) {
+const CASH = "__efectivo__";
+type Choice = "gasto" | "fijo" | "ingreso" | "no_cuenta";
+/** El usuario define qué es cada movimiento que Kasa detectó (o cambia lo que ya había elegido). */
+export function ClassifySheet({ m, data, actions, onClose, onNext, left }: { m: PersonalMove; data: PersonalData; actions: PersonalActions; onClose: () => void; onNext?: () => void; left?: number }) {
+  const init: Choice = m.ignored ? "no_cuenta" : m.fixedId ? "fijo" : m.kind === "ingreso" ? "ingreso" : "gasto";
+  const [choice, setChoice] = useState<Choice>(init);
+  const buckets = data.budget?.buckets?.length ? data.budget.buckets : DEFAULT_BUCKETS;
+  const [bucket, setBucket] = useState(m.bucket && buckets.some((b) => b.name === m.bucket) ? m.bucket : (buckets[buckets.length - 1]?.name ?? "Otros"));
+  const [fixedId, setFixedId] = useState<string | null>(m.fixedId ?? null);
+  const who = (m.merchant || "").trim();
+  const [remember, setRemember] = useState(false);
+  const acc = m.accountId ? (data.accounts ?? []).find((a) => a.id === m.accountId) : null;
+  const opt = (k: Choice, icon: string, title: string, desc: string) => (
+    <button
+      type="button"
+      onClick={() => setChoice(k)}
+      className="ala-press"
+      style={{ display: "flex", gap: 10, alignItems: "center", width: "100%", textAlign: "left", padding: "10px 12px", marginBottom: 8, borderRadius: 14, cursor: "pointer", border: `1.5px solid ${choice === k ? C.green : C.border}`, background: choice === k ? C.greenSoft : C.card, color: C.text }}
+    >
+      <span style={{ fontSize: 22 }}>{icon}</span>
+      <span>
+        <b style={{ fontSize: 14 }}>{title}</b>
+        <br />
+        <span style={{ fontSize: 12, color: C.textMuted }}>{desc}</span>
+      </span>
+    </button>
+  );
+  const save = async () => {
+    if (choice === "fijo" && !fixedId) return;
+    vibrate(10);
+    await actions.classifyMove(m, choice === "fijo" ? { action: "gasto", fixedId } : choice === "gasto" ? { action: "gasto", bucket } : { action: choice }, remember && choice !== "fijo" && !!m.whoKey);
+    if (onNext) onNext();
+    else onClose();
+  };
+  return (
+    <Sheet title={m.review ? "🔎 ¿Qué es este movimiento?" : "✏️ Cambiar movimiento"} onClose={onClose}>
+      <div style={{ textAlign: "center", marginBottom: 12 }}>
+        <div style={{ fontSize: 28, fontWeight: 900 }}>{money(m.amount)}</div>
+        <div style={{ fontWeight: 700, fontSize: 14.5 }}>{m.note || who || "Movimiento"}</div>
+        <div style={{ fontSize: 12, color: C.textMuted }}>
+          {[acc ? accountLabel(acc) : null, m.source === "aviso" ? "📱 notificación" : m.source === "correo" ? "📧 correo" : m.source === "cartola" ? "📄 cartola" : null, new Date(m.at).toLocaleDateString("es-CL", { weekday: "short", day: "numeric", month: "short" })].filter(Boolean).join(" · ")}
+        </div>
+        {m.review ? <div style={{ fontSize: 12, color: C.textMuted, marginTop: 4 }}>Kasa cree que es {m.ignored ? "entre tus cuentas" : m.kind === "ingreso" ? "un ingreso" : "un gasto"}. Tú decides.</div> : null}
+      </div>
+      {opt("gasto", "💸", "Gasto mío", "Lo pagué yo: resta de mi plata.")}
+      {choice === "gasto" && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "-2px 0 10px" }}>
+          {buckets.map((b) => (
+            <Chip key={b.name} on={bucket === b.name} onClick={() => setBucket(b.name)}>
+              {b.emoji} {b.name}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {data.fixed.length > 0 && opt("fijo", "📌", "Pago de un gasto fijo", "Lo marca como pagado (teléfono, peluquería…).")}
+      {choice === "fijo" && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "-2px 0 10px" }}>
+          {data.fixed.map((f) => (
+            <Chip key={f.id} on={fixedId === f.id} onClick={() => setFixedId(f.id)}>
+              {f.emoji ?? "📌"} {f.name} · {money(f.amount)}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {opt("ingreso", "💵", "Ingreso", "Me pagaron, me regalaron o me devolvieron plata mía.")}
+      {opt("no_cuenta", "🔁", "No cuenta", "Entre mis cuentas, o me pidieron pasarlo a otra cuenta. Ni gasto ni ingreso.")}
+      {who && m.whoKey && choice !== "fijo" ? (
+        <div style={{ margin: "6px 0 12px" }}>
+          <Check on={remember} onChange={setRemember}>
+            Hacer siempre esto con <b>{who}</b>
+          </Check>
+        </div>
+      ) : null}
+      <button className="ala-btn-primary ala-press" disabled={choice === "fijo" && !fixedId} onClick={() => void save()} style={{ width: "100%", padding: 13 }}>
+        {onNext && left && left > 1 ? `Guardar y seguir (${left - 1} más)` : "Guardar"}
+      </button>
+    </Sheet>
+  );
+}
+
+/** Aviso en el resumen: movimientos detectados que esperan que el usuario diga qué son. */
+function ReviewCard({ data, actions }: { data: PersonalData; actions: PersonalActions }) {
+  const pending = data.moves.filter((m) => m.review).sort((a, b) => b.at - a.at);
+  const [i, setI] = useState<number | null>(null);
+  if (!pending.length) return null;
+  const cur = i != null ? pending[Math.min(i, pending.length - 1)] : null;
+  return (
+    <>
+      <button className="ala-press" onClick={() => setI(0)} style={{ ...card, width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", cursor: "pointer", border: `1.5px solid ${C.gold}`, background: C.goldSoft, color: C.text }}>
+        <span style={{ fontSize: 26 }}>🔎</span>
+        <span style={{ flex: 1 }}>
+          <b style={{ fontSize: 15 }}>
+            {pending.length} {pending.length === 1 ? "movimiento detectado" : "movimientos detectados"} por revisar
+          </b>
+          <br />
+          <span style={{ fontSize: 12.5, color: C.textMuted }}>Dime si es gasto, ingreso o no cuenta. Ya se suman como Kasa cree, hasta que lo confirmes.</span>
+        </span>
+        <span style={{ fontWeight: 800 }}>›</span>
+      </button>
+      {cur && <ClassifySheet key={cur.id} m={cur} data={data} actions={actions} left={pending.length} onClose={() => setI(null)} onNext={() => (pending.length > 1 ? setI(0) : setI(null))} />}
+    </>
+  );
+}
+
+function MoveRow({ m, data, onRemove, onOpen }: { m: PersonalMove; data: PersonalData; onRemove: () => void; onOpen?: () => void }) {
   const goal = m.goalId ? data.goals.find((g) => g.id === m.goalId) : null;
   const fixed = m.fixedId ? data.fixed.find((f) => f.id === m.fixedId) : null;
   const bucket = data.budget?.buckets.find((b) => b.name === m.bucket);
@@ -484,20 +595,20 @@ function MoveRow({ m, data, onRemove }: { m: PersonalMove; data: PersonalData; o
   const title =
     m.note ||
     (m.kind === "gasto" ? (fixed ? fixed.name : (m.bucket ?? "Gasto")) : m.kind === "ingreso" ? "Ingreso extra" : m.kind === "ahorro" ? `Ahorro${goal ? ` · ${goal.name}` : ""}` : `Saqué del ahorro${goal ? ` · ${goal.name}` : ""}`);
-  const sub = [m.kind === "gasto" ? (fixed ? "Gasto fijo" : bucket ? `${bucket.emoji} ${bucket.name}` : m.bucket) : null, (m.kind === "ahorro" || m.kind === "retiro") && goal && m.note ? `${goal.emoji} ${goal.name}` : null, acc ? accountLabel(acc) : null, m.source === "correo" ? "📧 auto" : m.source === "cartola" ? "📄 cartola" : null, new Date(m.at).toLocaleDateString("es-CL", { day: "numeric", month: "short" })]
+  const sub = [m.review ? "🔎 por revisar" : null, m.ignored ? "🔁 no cuenta" : null, m.kind === "gasto" ? (fixed ? "Gasto fijo" : bucket ? `${bucket.emoji} ${bucket.name}` : m.bucket) : null, (m.kind === "ahorro" || m.kind === "retiro") && goal && m.note ? `${goal.emoji} ${goal.name}` : null, acc ? accountLabel(acc) : null, m.source === "correo" ? "📧 auto" : m.source === "aviso" ? "📱 auto" : m.source === "cartola" ? "📄 cartola" : null, new Date(m.at).toLocaleDateString("es-CL", { day: "numeric", month: "short" })]
     .filter(Boolean)
     .join(" · ");
   const sign = m.kind === "ingreso" || m.kind === "retiro" ? "+" : "−";
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.border}` }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.border}`, opacity: m.ignored ? 0.6 : 1 }}>
       <span style={{ fontSize: 18, width: 24, textAlign: "center" }} aria-hidden>
-        {m.isTransfer ? "🔁" : KIND_ICON[m.kind]}
+        {m.review ? "🔎" : m.isTransfer || m.ignored ? "🔁" : KIND_ICON[m.kind]}
       </span>
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: 1, minWidth: 0, cursor: onOpen && (m.kind === "gasto" || m.kind === "ingreso") ? "pointer" : undefined }} onClick={onOpen && (m.kind === "gasto" || m.kind === "ingreso") ? onOpen : undefined} title={onOpen ? "Toca para decir qué es" : undefined}>
         <div style={{ fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</div>
         <div style={{ fontSize: 11.5, color: C.textMuted }}>{sub}</div>
       </div>
-      <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>
+      <span style={{ fontWeight: 800, whiteSpace: "nowrap", textDecoration: m.ignored ? "line-through" : undefined }}>
         {sign}
         {money(m.amount)}
       </span>
@@ -656,6 +767,7 @@ export function MiPlata({ userId }: { userId: string }) {
   const [showAll, setShowAll] = useState(false);
   const [fixedSheet, setFixedSheet] = useState<null | { edit: PersonalFixed | null } | { detail: PersonalFixed }>(null);
   const [view, setView] = useState<"resumen" | "movimientos" | "cuentas" | "ahorros">("resumen");
+  const [editMove, setEditMove] = useState<PersonalMove | null>(null);
 
   const s = useMemo(() => monthSummary(data, offset), [data, offset]);
   const prev = useMemo(() => monthSummary(data, offset + 1), [data, offset]);
@@ -692,7 +804,7 @@ export function MiPlata({ userId }: { userId: string }) {
     (b) => b.spent > 0 || b.limit,
   );
   const bucketMax = Math.max(1, ...bucketRows.map((b) => Math.max(b.spent, b.limit ?? 0)));
-  const list = showAll ? s.allMoves : s.allMoves.slice(0, 8);
+  const list = showAll ? s.shown : s.shown.slice(0, 8);
   const today = new Date().getDate();
   const dueOf = (f: PersonalFixed) => {
     if (!s.isCurrent || !f.dueDay) return null;
@@ -729,6 +841,7 @@ export function MiPlata({ userId }: { userId: string }) {
         </button>
       </div>
 
+      {offset === 0 && <ReviewCard data={data} actions={actions} />}
       {/* ---------- Lo que queda ---------- */}
       <div className="ala-card" style={card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -988,11 +1101,11 @@ export function MiPlata({ userId }: { userId: string }) {
         )}
       </Section>
 
-      <Section title="Últimos movimientos" right={s.allMoves.length > 4 ? <button className="ala-link" onClick={() => setView("movimientos")} style={{ fontSize: 12.5 }}>Ver todos</button> : undefined}>
-        {s.allMoves.length === 0 ? (
+      <Section title="Últimos movimientos" right={s.shown.length > 4 ? <button className="ala-link" onClick={() => setView("movimientos")} style={{ fontSize: 12.5 }}>Ver todos</button> : undefined}>
+        {s.shown.length === 0 ? (
           <div style={{ fontSize: 13, color: C.textMuted }}>Sin movimientos todavía. Usa los botones de arriba para anotar.</div>
         ) : (
-          s.allMoves.slice(0, 4).map((m) => <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} />)
+          s.shown.slice(0, 4).map((m) => <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} onOpen={() => setEditMove(m)} />)
         )}
       </Section>
       </div>
@@ -1067,16 +1180,16 @@ export function MiPlata({ userId }: { userId: string }) {
       <div className="ala-view">
       {/* ---------- Movimientos ---------- */}
       <Section title="Movimientos del mes">
-        {s.allMoves.length === 0 ? (
+        {s.shown.length === 0 ? (
           <div style={{ fontSize: 13, color: C.textMuted }}>Sin movimientos todavía.</div>
         ) : (
           <>
             {list.map((m) => (
-              <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} />
+              <MoveRow key={m.id} m={m} data={data} onRemove={() => void actions.removeMove(m.id)} onOpen={() => setEditMove(m)} />
             ))}
-            {s.allMoves.length > 8 && (
+            {s.shown.length > 8 && (
               <button className="ala-btn-secondary" onClick={() => setShowAll(!showAll)} style={{ width: "100%", padding: 10, marginTop: 8 }}>
-                {showAll ? "Ver menos" : `Ver los ${s.allMoves.length} movimientos`}
+                {showAll ? "Ver menos" : `Ver los ${s.shown.length} movimientos`}
               </button>
             )}
           </>
@@ -1125,6 +1238,7 @@ export function MiPlata({ userId }: { userId: string }) {
           />
         );
       })()}
+      {editMove && <ClassifySheet key={editMove.id} m={editMove} data={data} actions={actions} onClose={() => setEditMove(null)} />}
       {sheet === "buckets" && <BucketsSheet data={data} actions={actions} onClose={() => setSheet(null)} />}
       {sheet && typeof sheet === "object" && <MoveSheet kind={sheet.kind} goalId={sheet.goalId} data={data} actions={actions} onClose={() => setSheet(null)} />}
     </div>

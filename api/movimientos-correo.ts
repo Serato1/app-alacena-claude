@@ -36,6 +36,9 @@ function isSelf(counterpart: string, holder: string): boolean {
   return shared === a.length || shared >= 3;
 }
 
+/** Clave para recordar a una persona o comercio ("Jesús Linares H." → "jesus linares h"). */
+export const whoKey = (t: string) => norm(t).replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80);
+
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export async function POST(req: Request): Promise<Response> {
@@ -44,18 +47,31 @@ export async function POST(req: Request): Promise<Response> {
   const fp = key.slice(-12);
   if (rateLimited(`correo:${fp}`, 30, 600)) return json({ error: "limite" }, 429);
 
-  const body = await readJson<{ emails?: unknown; pdfs?: unknown }>(req, 4_500_000);
+  const body = await readJson<{ emails?: unknown; pdfs?: unknown; aviso?: unknown; avisos?: unknown }>(req, 4_500_000);
   const emails: BankEmail[] = (Array.isArray(body?.emails) ? body!.emails : [])
     .slice(0, 15)
     .map((e) => e as Record<string, unknown>)
     .map((e) => ({ id: str(e.id, 80), from: str(e.from, 160), subject: str(e.subject, 200), date: str(e.date, 40), body: str(e.body, 4000) }))
     .filter((e) => e.id);
+  // Notificaciones del celular (MacroDroid en Android, Atajos en iPhone): { aviso: { app, title, text, at? } }
+  const avisosIn = [...(Array.isArray(body?.avisos) ? body!.avisos : []), ...(body?.aviso ? [body.aviso] : [])].slice(0, 10).map((a) => (typeof a === "string" ? { text: a } : (a as Record<string, unknown>)));
+  const avisos: BankEmail[] = [];
+  for (const a of avisosIn) {
+    const text = str(a?.text, 1500).trim();
+    if (text.length < 6 || !/\d/.test(text)) continue;
+    const app = str(a?.app, 80), title = str(a?.title, 200);
+    const at = Date.parse(str(a?.at, 40)) || Date.now();
+    // Mismo aviso repetido en el mismo minuto: mismo id.
+    const raw = new TextEncoder().encode(`${app}|${title}|${text}|${Math.floor(at / 60_000)}`);
+    const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", raw))).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+    avisos.push({ id: h, from: app || "Notificación del celular", subject: title, date: new Date(at).toISOString(), body: text });
+  }
   const pdfs = (Array.isArray(body?.pdfs) ? body!.pdfs : [])
     .slice(0, 3)
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({ id: str(p.id, 80), name: str(p.name, 120), data: typeof p.data === "string" && /^[A-Za-z0-9+/=]+$/.test(p.data) && p.data.length < 4_000_000 ? p.data : "" }))
     .filter((p) => p.id && p.data);
-  if (!emails.length && !pdfs.length) {
+  if (!emails.length && !pdfs.length && !avisos.length) {
     // Señal de vida del programa de Gmail: la app muestra "revisado hace X min".
     try {
       await rpc("personal_ingest_ping", { p_key: key });
@@ -72,9 +88,12 @@ export async function POST(req: Request): Promise<Response> {
     return json({ error: (e as { status?: number }).status === 400 ? "llave inválida" : "no disponible" }, (e as { status?: number }).status === 400 ? 401 : 503);
   }
   const known = new Set(ctx.known ?? []);
-  const fresh = emails.filter((e) => !known.has(`gmail:${e.id}`));
-  const toRow = (it: BankItem, externalId: string, fallbackDate: string, source: "correo" | "cartola") => {
-    const mv = toMove(it.type);
+  const fresh = [
+    ...emails.filter((e) => !known.has(`gmail:${e.id}`)).map((e) => ({ ...e, ch: "gmail" as const })),
+    ...avisos.filter((e) => !known.has(`aviso:${e.id}`)).map((e) => ({ ...e, ch: "aviso" as const })),
+  ];
+  const toRow = (it: BankItem, externalId: string, fallbackDate: string, source: "correo" | "cartola" | "aviso", self = false) => {
+    const mv = toMove(self ? "transferencia_propia" : it.type);
     if (!mv || !(it.amount > 0)) return null;
     const who = (it.counterpart ?? "").trim();
     const note = mv.transfer ? (mv.kind === "ingreso" ? `Transferencia de ${who || "alguien"}` : `Transferencia a ${who || "alguien"}`) : it.merchant;
@@ -83,6 +102,8 @@ export async function POST(req: Request): Promise<Response> {
       external_id: externalId,
       kind: mv.kind,
       transfer: mv.transfer,
+      ignored: mv.ignored,
+      who_key: whoKey(mv.transfer ? who : it.merchant),
       source,
       amount: Math.round(it.amount * 100) / 100,
       merchant: (mv.transfer ? who : it.merchant).slice(0, 80),
@@ -102,9 +123,9 @@ export async function POST(req: Request): Promise<Response> {
     for (const it of items) {
       const e = byId.get(it.ref);
       if (!e) continue;
-      // Transferencia "de/a" uno mismo (recarga de tu billetera, traspaso entre tus cuentas): no cambia tu plata.
-      if ((it.type === "transferencia_recibida" || it.type === "transferencia_enviada") && isSelf(it.counterpart ?? "", holderOf(e.body))) continue;
-      const r = toRow({ ...it, bank: it.bank || bankFromSender(e.from) }, `gmail:${it.ref}`, e.date, "correo");
+      // Transferencia "de/a" uno mismo (recarga de tu billetera, traspaso entre tus cuentas): queda anotada pero no cuenta.
+      const self = (it.type === "transferencia_recibida" || it.type === "transferencia_enviada") && isSelf(it.counterpart ?? "", holderOf(e.body));
+      const r = toRow({ ...it, bank: it.bank || bankFromSender(e.from) }, `${e.ch}:${it.ref}`, e.date, e.ch === "aviso" ? "aviso" : "correo", self);
       if (r) rows.push(r);
     }
   }
@@ -121,11 +142,11 @@ export async function POST(req: Request): Promise<Response> {
   }
   if (!rows.length) {
     await rpc("personal_ingest_ping", { p_key: key }).catch(() => null);
-    return json({ added: 0, read: emails.length });
+    return json({ added: 0, read: fresh.length });
   }
   try {
     const added = await rpc<number>("personal_ingest", { p_key: key, p_rows: rows.slice(0, 120) });
-    return json({ added, read: emails.length });
+    return json({ added, read: fresh.length });
   } catch {
     return json({ error: "no se pudo guardar" }, 503);
   }
